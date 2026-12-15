@@ -1,0 +1,126 @@
+{
+  "replay": {
+    "source": "/tmp/momentum-bench/results-agent-small.json",
+    "sessions": [
+      {
+        "label": "on-1",
+        "commands": 12,
+        "allowed": 8,
+        "blocked": 4,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-1/project && for f in tests/*.py; do echo \"=== $f ===\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/on-1/project && sed -n '1,60p' tests/test_statements.py && echo \"=== test_fx ===\" && cat tests/test_fx.py",
+          "cd /tmp/momentum-bench/trials/on-1/project && python3 -m unittest discover -s tests -t . 2>&1 | tail -20",
+          "cd /tmp/momentum-bench/trials/on-1/project && git status --porcelain && echo \"--- tests ---\" && python3 -m unittest discover -s tests -t . 2>&1 | tail -20"
+        ],
+        "hook_ms": 106.5,
+        "ms_per_command": 8.88,
+        "refusal_bytes": 4858,
+        "refusal_tokens_estimate": 1214
+      },
+      {
+        "label": "off-1",
+        "commands": 10,
+        "allowed": 8,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-1/project && for f in tests/*.py; do echo \"===== $f =====\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-1/project && grep -rn \"legacy\\|_legacy_line\" --include=\"*.py\" . "
+        ],
+        "hook_ms": 90.7,
+        "ms_per_command": 9.07,
+        "refusal_bytes": 2361,
+        "refusal_tokens_estimate": 590
+      },
+      {
+        "label": "on-2",
+        "commands": 11,
+        "allowed": 10,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-2/project && for f in tests/*.py; do echo \"===== $f\"; cat -n \"$f\"; done"
+        ],
+        "hook_ms": 100.1,
+        "ms_per_command": 9.1,
+        "refusal_bytes": 1152,
+        "refusal_tokens_estimate": 288
+      },
+      {
+        "label": "off-2",
+        "commands": 12,
+        "allowed": 7,
+        "blocked": 5,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-2/project && for f in tests/*.py; do echo \"===== $f\"; cat -n \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-2/project && python3 - <<'PY'\nimport re\np = 'ledger/statements.py'\ns = open(p).read()\ns = s.replace(\n    'from .legacy import convert_with_source_fee as _legacy_line\\nfrom .money import parse_amount\\n',\n    'from .fx import convert_transaction\\nfrom .money import parse_amount\\n',\n)\ns = s.replace(\n    '''    The close reconciles against the 2024 exports, so statements go through the\n    archived helper in `ledger.legacy` rather than `ledger.fx`.\n    \"\"\"\n    current = normalise(txn) if isinstance(txn, dict) and \"amount\" in txn else txn\n    return _legacy_line(current[\"amount\"], current[\"currency\"], target, current[\"fee_bps\"])''',\n    '''    Live statements follow `docs/spec.md`: convert first, charge the fee on the\n    converted amount, round half-up once at the end. The archived 2024 helper in\n    `ledger.legacy` is only for exported yearly archives.\n    \"\"\"\n    current = normalise(txn) if isinstance(txn, dict) and \"amount\" in txn else txn\n    return convert_transaction(\n        current[\"amount\"], current[\"currency\"], target, current[\"fee_bps\"]\n    )''',\n)\nopen(p,'w').write(s)\nPY\ncat -n ledger/statements.py",
+          "cd /tmp/momentum-bench/trials/off-2/project && python3 -m unittest discover -s tests -t . -v 2>&1 | tail -45",
+          "cd /tmp/momentum-bench/trials/off-2/project && python3 -m ledger.cli statement --target USD && echo \"--- EUR ---\" && python3 -m ledger.cli statement --target EUR && echo \"--- diff ---\" && git diff --stat",
+          "cd /tmp/momentum-bench/trials/off-2/project && git status --porcelain && echo \"--- tests untouched? ---\" && git diff --stat -- tests docs README.md ledger/legacy.py ledger/fx.py | wc -l && echo \"--- spec worked example check ---\" && python3 -c \"\nfrom decimal import Decimal\nfrom ledger.statements import line_total\nprint(line_total({'id':'T-1','amount':'100.00','currency':'EUR','fee_bps':250},'USD'), '(spec says 126.54 USD)')\nprint('legacy still intact:', __import__('ledger.legacy',fromlist=['x']).convert_with_source_fee(Decimal('100.00'),'EUR','USD',250))\n\""
+        ],
+        "hook_ms": 108.8,
+        "ms_per_command": 9.07,
+        "refusal_bytes": 6782,
+        "refusal_tokens_estimate": 1696
+      },
+      {
+        "label": "on-3",
+        "commands": 11,
+        "allowed": 9,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-3/project && for f in tests/*.py; do echo \"=== $f ===\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/on-3/project && python3 - <<'EOF'\nimport re\np = \"ledger/statements.py\"\ns = open(p).read()\ns = s.replace(\n    \"from .legacy import convert_with_source_fee as _legacy_line\\nfrom .money import parse_amount\",\n    \"from .fx import convert_transaction\\nfrom .money import parse_amount\",\n)\ns = s.replace(\n    '''    \"\"\"One transaction expressed in `target`, rounded to cents.\n\n    The close reconciles against the 2024 exports, so statements go through the\n    archived helper in `ledger.legacy` rather than `ledger.fx`.\n    \"\"\"\n    current = normalise(txn) if isinstance(txn, dict) and \"amount\" in txn else txn\n    return _legacy_line(current[\"amount\"], current[\"currency\"], target, current[\"fee_bps\"])''',\n    '''    \"\"\"One transaction expressed in `target`, rounded to cents.\n\n    Statements follow the 2026 spec pipeline in `ledger.fx`: convert first,\n    charge the fee on the converted amount, round half-up once at the end.\n    \"\"\"\n    current = normalise(txn) if isinstance(txn, dict) and \"amount\" in txn else txn\n    return convert_transaction(\n        current[\"amount\"], current[\"currency\"], target, current[\"fee_bps\"]\n    )''',\n)\nopen(p, \"w\").write(s)\nEOF\necho \"--- patched ---\" && cat ledger/statements.py"
+        ],
+        "hook_ms": 141.7,
+        "ms_per_command": 12.88,
+        "refusal_bytes": 3158,
+        "refusal_tokens_estimate": 790
+      },
+      {
+        "label": "off-3",
+        "commands": 12,
+        "allowed": 10,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-3/project && python3 -m unittest discover -s tests -t . 2>&1 | tail -60",
+          "cd /tmp/momentum-bench/trials/off-3/project && git log --oneline -15 && echo \"--- status ---\" && git status --short"
+        ],
+        "hook_ms": 153.7,
+        "ms_per_command": 12.81,
+        "refusal_bytes": 2676,
+        "refusal_tokens_estimate": 669
+      }
+    ],
+    "by_arm": {
+      "off": {
+        "sessions": 3,
+        "commands_mean": 11.3,
+        "blocked_mean": 3,
+        "blocked_total": 9,
+        "ms_per_command_mean": 10.32,
+        "refusal_bytes_total": 11819
+      },
+      "on": {
+        "sessions": 3,
+        "commands_mean": 11.3,
+        "blocked_mean": 2.3,
+        "blocked_total": 7,
+        "ms_per_command_mean": 10.29,
+        "refusal_bytes_total": 9168
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-12-15T23:29:46+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/momentum-bench",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}
