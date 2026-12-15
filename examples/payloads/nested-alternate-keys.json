@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "session_id": "20261215-213945-66f07a",
+    "harness": "freehand"
+  },
+  "input": {
+    "workdir": "/data/workspace",
+    "cmd": "cat Cargo.toml"
+  }
+}
