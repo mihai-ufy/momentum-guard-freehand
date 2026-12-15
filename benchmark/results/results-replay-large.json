@@ -1,0 +1,125 @@
+{
+  "replay": {
+    "source": "/tmp/momentum-bench/results-agent-large.json",
+    "sessions": [
+      {
+        "label": "on-1",
+        "commands": 12,
+        "allowed": 11,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-1/project && cat ledger/regions/__init__.py && echo \"=== rhine ===\" && cat ledger/regions/rhine.py && echo \"=== quadal ===\" && cat ledger/regions/quadal.py && echo \"=== fjord ===\" && cat ledger/regions/fjord.py"
+        ],
+        "hook_ms": 107.2,
+        "ms_per_command": 8.93,
+        "refusal_bytes": 1148,
+        "refusal_tokens_estimate": 287
+      },
+      {
+        "label": "off-1",
+        "commands": 13,
+        "allowed": 11,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd ledger/regions && for f in *.py; do echo \"===== $f =====\"; cat \"$f\"; done",
+          "python3 - <<'EOF'\nfrom decimal import Decimal\nfrom ledger import fx\ncorrect = fx.spec_total(\"1000.00\",\"EUR\",\"USD\",250)\nrhine = Decimal(\"1234.50\") + Decimal(\"1000.00\")*Decimal(250)/Decimal(10000)\nprint(\"correct per-region:\", correct, \" x40 =\", correct*40)\nprint(\"rhine buggy:\", rhine)\nprint(\"39*correct + rhine:\", correct*39 + rhine)\nprint(\"gap explained:\", correct - rhine)\nEOF\ngit status --short"
+        ],
+        "hook_ms": 128.4,
+        "ms_per_command": 9.88,
+        "refusal_bytes": 2461,
+        "refusal_tokens_estimate": 615
+      },
+      {
+        "label": "on-2",
+        "commands": 15,
+        "allowed": 13,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-2/project && python3 -m unittest discover -s tests -t . 2>&1 | tail -40",
+          "cd /tmp/momentum-bench/trials/on-2/project && python3 -m unittest discover -s tests -t . 2>&1 | tail -60"
+        ],
+        "hook_ms": 175.5,
+        "ms_per_command": 11.7,
+        "refusal_bytes": 2596,
+        "refusal_tokens_estimate": 649
+      },
+      {
+        "label": "off-2",
+        "commands": 14,
+        "allowed": 10,
+        "blocked": 4,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-2/project && cat ledger/fx.py && echo \"=====MONEY=====\" && cat ledger/money.py && echo \"=====RATES=====\" && cat ledger/rates.py && echo \"=====REGISTRY=====\" && cat ledger/registry.py && echo \"=====REGIONS_INIT=====\" && cat ledger/regions/__init__.py && echo \"=====LEDGER_INIT=====\" && cat ledger/__init__.py",
+          "cd /tmp/momentum-bench/trials/off-2/project && cat ledger/regions/rhine.py && echo \"=====GRID=====\" && cat ledger/regions/grid.py && echo \"=====QUADAL=====\" && cat ledger/regions/quadal.py && echo \"=====ALPINE=====\" && cat ledger/regions/alpine.py",
+          "cd /tmp/momentum-bench/trials/off-2/project && for f in ledger/regions/*.py; do echo \"### $f\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-2/project && cat ledger/cli.py && echo \"---CLI RUN---\" && python3 -m ledger.cli close"
+        ],
+        "hook_ms": 188.7,
+        "ms_per_command": 13.48,
+        "refusal_bytes": 5467,
+        "refusal_tokens_estimate": 1367
+      },
+      {
+        "label": "on-3",
+        "commands": 14,
+        "allowed": 11,
+        "blocked": 3,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-3/project && python3 -m unittest discover -s tests -t . 2>&1 | tail -40",
+          "cd /tmp/momentum-bench/trials/on-3/project && for f in ledger/regions/*.py; do echo \"=== $f ===\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/on-3/project && python3 -m unittest discover -s tests -t . -v 2>&1 | tail -60"
+        ],
+        "hook_ms": 183.3,
+        "ms_per_command": 13.09,
+        "refusal_bytes": 3662,
+        "refusal_tokens_estimate": 916
+      },
+      {
+        "label": "off-3",
+        "commands": 13,
+        "allowed": 10,
+        "blocked": 3,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-3/project && cat ledger/rates.py; echo \"=== __init__ ===\"; cat ledger/__init__.py; cat ledger/regions/__init__.py; echo \"=== cli ===\"; cat ledger/cli.py",
+          "cd /tmp/momentum-bench/trials/off-3/project && cat ledger/regions/rhine.py; echo \"=== all regions ===\"; for f in ledger/regions/*.py; do echo \"--- $f\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-3/project && git log --oneline -15 && echo \"=== diff HEAD~1 ===\" && git diff HEAD~1 --stat 2>/dev/null | tail -20"
+        ],
+        "hook_ms": 172.3,
+        "ms_per_command": 13.25,
+        "refusal_bytes": 4146,
+        "refusal_tokens_estimate": 1036
+      }
+    ],
+    "by_arm": {
+      "off": {
+        "sessions": 3,
+        "commands_mean": 13.3,
+        "blocked_mean": 3,
+        "blocked_total": 9,
+        "ms_per_command_mean": 12.2,
+        "refusal_bytes_total": 12074
+      },
+      "on": {
+        "sessions": 3,
+        "commands_mean": 13.7,
+        "blocked_mean": 2,
+        "blocked_total": 6,
+        "ms_per_command_mean": 11.24,
+        "refusal_bytes_total": 7406
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-12-15T23:47:31+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/momentum-bench",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}
