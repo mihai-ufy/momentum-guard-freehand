@@ -13,4 +13,8 @@ publish = false
 [profile.release]
 opt-level = 2
 strip = true
-panic = "abort"
+# Deliberately *not* `panic = "abort"`: main() wraps the hook in
+# `catch_unwind` so that an unexpected panic still exits 0 and the command is
+# allowed. Under the abort strategy the process would die with SIGABRT, a
+# non-zero exit FreeHand reads as "block", and the agent would wedge - the one
+# outcome this hook must never produce.

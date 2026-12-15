@@ -4,8 +4,6 @@
 set -euo pipefail
 
 PREFIX="${FREEHAND_HOME:-$HOME/.freehand}"
-CONFIG="$PREFIX/config.json"
-BIN_PATH="$PREFIX/bin/momentum-guard"
 KEEP_BINARY=0
 
 while [[ $# -gt 0 ]]; do
@@ -17,6 +15,12 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+# Derived after option parsing: `--prefix` has to move the config file and the
+# installed binary along with it, otherwise uninstalling touches the wrong
+# FreeHand home.
+CONFIG="$PREFIX/config.json"
+BIN_PATH="$PREFIX/bin/momentum-guard"
 
 if [[ -f "$CONFIG" ]]; then
   backup="$CONFIG.bak-$(date +%Y%m%d-%H%M%S)"

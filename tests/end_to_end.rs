@@ -151,6 +151,24 @@ impl Sandbox {
             .unwrap_or_default()
     }
 
+    /// Which strategy produced the fingerprint: `git`, `walk` or `unavailable`.
+    fn fingerprint_source(&self) -> String {
+        let output = Command::new(BIN)
+            .arg("fingerprint")
+            .arg(&self.root)
+            .env(
+                "MOMENTUM_GUARD_CONFIG",
+                "/nonexistent/momentum-guard-test.json",
+            )
+            .output()
+            .expect("run fingerprint");
+        let text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.lines()
+            .find_map(|line| line.strip_prefix("source:"))
+            .map(|source| source.trim().to_string())
+            .unwrap_or_default()
+    }
+
     fn state_text(&self) -> String {
         std::fs::read_dir(&self.state)
             .map(|entries| {
@@ -677,6 +695,63 @@ fn fingerprints_ignore_generated_directories() {
         before,
         sandbox.fingerprint(),
         "real source changes must count"
+    );
+}
+
+#[test]
+fn fingerprint_uses_git_inside_a_repository() {
+    // Regression test: `git status` has no `--relative` option, so an argument
+    // list copied from `git diff` made every repository fall through to the
+    // directory walk and the git strategy never ran at all.
+    let mut sandbox = Sandbox::new("git-source");
+    sandbox.git_repo();
+    assert_eq!(
+        sandbox.fingerprint_source(),
+        "git",
+        "a checkout must be fingerprinted through git status"
+    );
+
+    // The git strategy reports only what changed, and a second edit of an
+    // already-modified file still has to be visible.
+    let clean = sandbox.fingerprint();
+    sandbox.write("README.md", "# edited once\n");
+    let once = sandbox.fingerprint();
+    assert_ne!(clean, once);
+    assert_eq!(sandbox.fingerprint_source(), "git");
+    sandbox.write("README.md", "# edited twice\n");
+    let twice = sandbox.fingerprint();
+    assert_ne!(once, twice, "a second edit must change the fingerprint");
+
+    // Only this workspace counts: changes elsewhere in the same checkout are
+    // outside the directory the agent works in.
+    let parent = sandbox.root.parent().expect("parent of workspace");
+    std::fs::write(parent.join("outside.txt"), "elsewhere\n").expect("write outside");
+    assert_eq!(
+        sandbox.fingerprint(),
+        twice,
+        "files outside the workspace must not change its fingerprint"
+    );
+
+    // Outside a repository the bounded walk is the fallback.
+    let plain = std::env::temp_dir().join(format!(
+        "momentum-guard-plain-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&plain).expect("create plain dir");
+    let output = Command::new(BIN)
+        .arg("fingerprint")
+        .arg(&plain)
+        .output()
+        .expect("run fingerprint");
+    let _ = std::fs::remove_dir_all(&plain);
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("source:       walk"),
+        "expected the walk fallback, got: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 

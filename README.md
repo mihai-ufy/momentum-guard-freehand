@@ -187,7 +187,7 @@ the guard blocking the sixth read and letting the edit through.
 ## Development
 
 ```sh
-cargo test          # 33 unit tests + 19 end-to-end tests, no network needed
+cargo test          # 33 unit tests + 20 end-to-end tests, no network needed
 cargo clippy --all-targets
 cargo build --release
 ```

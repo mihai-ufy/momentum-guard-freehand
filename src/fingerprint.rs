@@ -126,7 +126,7 @@ pub fn compute(root: &Path, max_files: usize, budget_ms: u64, skip_dirs: &[Strin
         return Fingerprint::unavailable(start);
     }
 
-    let files = git_changed_files(root, deadline);
+    let files = git_changed_files(root, skip_dirs, deadline);
     let (files, source, mut truncated) = match files {
         Some(files) => (files, Source::Git, false),
         None => match walk_files(root, skip_dirs, deadline) {
@@ -235,8 +235,30 @@ fn capture(command: &mut Command, deadline: Instant) -> Option<Vec<u8>> {
     }
 }
 
+/// Absolute path of the repository containing `root`, or `None` outside one.
+///
+/// `git status --porcelain` prints paths relative to the *repository root*,
+/// which is not `root` when the hook happens to run inside a subdirectory, so
+/// the toplevel has to be resolved before reported paths can be turned into
+/// file names. It also doubles as the "is this a checkout" test: outside a
+/// repository `rev-parse` fails and the caller falls back to the walk.
+fn git_toplevel(root: &Path, deadline: Instant) -> Option<PathBuf> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--show-toplevel", "--quiet"]);
+    let output = capture(&mut command, deadline)?;
+    let text = String::from_utf8_lossy(&output).trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(text))
+}
+
 /// Paths (absolute) of everything git reports as changed, staged or untracked.
-fn git_changed_files(root: &Path, deadline: Instant) -> Option<Vec<PathBuf>> {
+fn git_changed_files(root: &Path, skip_dirs: &[String], deadline: Instant) -> Option<Vec<PathBuf>> {
+    let toplevel = git_toplevel(root, deadline)?;
     let mut command = Command::new("git");
     command.arg("-C").arg(root).args([
         "status",
@@ -244,12 +266,16 @@ fn git_changed_files(root: &Path, deadline: Instant) -> Option<Vec<PathBuf>> {
         "-z",
         "--untracked-files=all",
         "--no-renames",
-        "--relative",
         "--ignore-submodules=all",
     ]);
     let output = capture(&mut command, deadline)?;
     let text = String::from_utf8_lossy(&output);
 
+    // Canonicalise both sides: the agent's working directory and the toplevel
+    // can reach the same checkout through different (symlinked) paths, and a
+    // deleted file cannot be canonicalised because it is no longer there.
+    let root_abs = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let toplevel_abs = std::fs::canonicalize(&toplevel).unwrap_or(toplevel.clone());
     let mut paths = Vec::new();
     for entry in text.split('\0') {
         // Format: two status characters, a space, then the path.
@@ -260,7 +286,20 @@ fn git_changed_files(root: &Path, deadline: Instant) -> Option<Vec<PathBuf>> {
         if path.is_empty() {
             continue;
         }
-        paths.push(root.join(path));
+        let absolute = toplevel_abs.join(path);
+        // A checkout can be wider than the directory the agent works in: only
+        // changes inside `root` say something about this workspace.
+        let relative = match absolute.strip_prefix(&root_abs) {
+            Ok(relative) => relative,
+            Err(_) => continue,
+        };
+        // Generated directories are skipped here too, exactly as the walk does:
+        // a repository without a `.gitignore` still reports `target/` and
+        // `node_modules/` as untracked, and build output is not progress.
+        if is_generated(relative, skip_dirs) {
+            continue;
+        }
+        paths.push(absolute);
     }
     paths.sort();
     paths.dedup();
@@ -336,6 +375,16 @@ fn relative_label(root: &Path, path: &Path) -> String {
     } else {
         label
     }
+}
+
+/// True when any directory inside `relative` is a generated artifact.
+fn is_generated(relative: &Path, skip_dirs: &[String]) -> bool {
+    relative.components().any(|component| match component {
+        Component::Normal(part) => skip_dirs
+            .iter()
+            .any(|skip| skip == part.to_string_lossy().as_ref()),
+        _ => false,
+    })
 }
 
 /// Current unix time, or 0 when the clock is unusable.
