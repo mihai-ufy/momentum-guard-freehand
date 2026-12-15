@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "pre_bash": [
+      { "command": "~/.freehand/bin/momentum-guard pre", "timeout_s": 5 }
+    ],
+    "post_bash": [
+      { "command": "~/.freehand/bin/momentum-guard post", "timeout_s": 5 }
+    ]
+  }
+}

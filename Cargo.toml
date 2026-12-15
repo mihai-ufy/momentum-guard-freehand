@@ -1,0 +1,20 @@
+[package]
+name = "momentum-guard"
+version = "0.1.0"
+edition = "2021"
+description = "FreeHand lifecycle hooks that stop an agent from reading its way in circles instead of editing files"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Intentionally empty: the hook runs on every single bash call, so it must
+# start fast and never depend on the network or on a vendored crate tree.
+
+[profile.release]
+opt-level = 2
+strip = true
+# Deliberately *not* `panic = "abort"`: main() wraps the hook in
+# `catch_unwind` so that an unexpected panic still exits 0 and the command is
+# allowed. Under the abort strategy the process would die with SIGABRT, a
+# non-zero exit FreeHand reads as "block", and the agent would wedge - the one
+# outcome this hook must never produce.
