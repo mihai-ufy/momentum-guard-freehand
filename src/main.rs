@@ -172,6 +172,17 @@ fn run_pre(policy: &Policy) -> i32 {
     );
 
     let root = resolve_root(cwd.as_deref());
+    // Fail open when the workspace cannot be inspected at all. Without a
+    // fingerprint the guard has no evidence that the agent stopped making
+    // progress, and blocking on missing evidence is exactly how a hook wedges
+    // the agent it is supposed to keep moving.
+    if !root.is_dir() {
+        debug_log(
+            policy,
+            &format!("pre: `{}` is not a directory; allowing", root.display()),
+        );
+        return 0;
+    }
     let path = state::state_path(&root);
     let mut current = state::load(&path);
     refresh_session(&mut current, session.as_deref(), policy.stale_after_secs);
@@ -207,6 +218,15 @@ fn run_pre(policy: &Policy) -> i32 {
     let limit_hit =
         current.streak >= policy.threshold || current.inspections_since_change >= policy.hard_cap;
     if limit_hit {
+        if current.fingerprint.is_empty() {
+            // The baseline could not be taken, so "nothing has changed" is an
+            // assumption rather than an observation. Allow, and say so.
+            debug_log(
+                policy,
+                "pre: no workspace fingerprint; failing open instead of blocking",
+            );
+            return 0;
+        }
         emit_block(policy, &current, &command, &verdict);
         return policy.block_exit_code;
     }
@@ -472,19 +492,32 @@ fn find_text(json: Option<&payload::Json>, keys: &[&str]) -> Option<String> {
     json.and_then(|value| value.find_text(keys))
 }
 
+/// The directory the counters belong to.
+///
+/// The payload cwd normally wins. When it does not name an existing directory
+/// the hook process's own cwd is used instead: `freehand --json -p` attaches
+/// its hooks before the session config is loaded, so every headless payload
+/// carries the default workdir (`/app`) no matter where the agent works. Trusting
+/// that would collapse every repository into one state file and leave the
+/// fingerprint permanently unavailable - a guard that cannot see the workspace
+/// it is guarding. Falling back keeps the counters per project.
 fn resolve_root(cwd: Option<&str>) -> PathBuf {
+    let process_cwd = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match cwd.map(str::trim).filter(|s| !s.is_empty()) {
         Some(text) => {
             let path = PathBuf::from(text);
-            if path.is_absolute() {
+            let reported = if path.is_absolute() {
                 path
             } else {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("."))
-                    .join(path)
+                process_cwd().join(path)
+            };
+            if reported.is_dir() {
+                reported
+            } else {
+                process_cwd()
             }
         }
-        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        None => process_cwd(),
     }
 }
 

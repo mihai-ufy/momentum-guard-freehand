@@ -52,6 +52,10 @@ echo "== the sixth inspection: refused =="
 hook pre "cat main.rs"
 
 echo
+echo "== a piped test run is a test run: allowed, and not counted =="
+hook pre "python3 -m unittest discover -s tests 2>&1 | tail -20"
+
+echo
 echo "== verification and edits are never refused =="
 hook pre "cargo test"
 hook pre "sed -i 's/hello/hi/' main.rs"
@@ -60,6 +64,20 @@ echo
 echo "== after the edit the post hook resets the counter =="
 hook post "sed -i 's/hello/hi/' main.rs"
 hook pre "cat main.rs"
+hook pre "cat main.rs"
+
+echo
+echo "== an edit written through a heredoc counts as progress =="
+for i in 1 2 3 4 5; do
+  hook pre "cat main.rs"
+done
+hook pre "cat main.rs"
+# The agent patches the file with a Python heredoc and shows the result. The
+# guard reads the body instead of judging it as shell, so this is an edit.
+hook pre "python3 - <<'PY'
+open('main.rs', 'w').write('fn main() {\n    println!(\"hi\");\n}\n')
+PY
+cat main.rs"
 hook pre "cat main.rs"
 
 echo

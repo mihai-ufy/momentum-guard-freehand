@@ -9,6 +9,8 @@ into an unsolved one — but two defects surfaced during the run. One is in Free
 wiring and currently makes the guard's change detection inert; the other is in the guard's command
 classifier and accounts for seven of the thirteen blocks.
 
+**Both are fixed on `hub/next` (2026-12-16); §11 re-measures the guard afterwards.**
+
 | | |
 |---|---|
 | Host | Linux 6.18.56 aarch64, rustc 1.100.1, Python 3.11.2 |
@@ -373,3 +375,91 @@ The raw JSON behind every table is checked in under `benchmark/results/`:
 | `results-micro.json` | overhead distribution |
 | `results-installer.json` | installer checks |
 | `robustness.json` | 19 robustness scenarios |
+
+`benchmark/results/post-fix/` holds the same set of files, re-measured after the F3/F4 fixes
+(§11). File names match, so the two runs can be diffed mode by mode.
+
+---
+
+## 11. Follow-up (2026-12-16): F3 and F4 are fixed
+
+Both defects are addressed on `hub/next`. The three design rules are unchanged — fail open, fail
+fast, block inspections only — and every change comes with a test.
+
+| defect | change | where |
+|---|---|---|
+| F3 — headless payloads report `/app` as the cwd | the reported cwd is used only when it names a directory; otherwise the directory the hook process itself runs in is used, so counters stay per project and `post` can fingerprint again | `resolve_root`, `src/main.rs` |
+| F3 — no change detection, so nothing ever resets the counter | fail open at the block decision: with no workspace fingerprint the guard allows instead of refusing | `run_pre`, `src/main.rs` |
+| F4 — a piped test run stops being a test run | the most progressive segment of a chain decides the verdict: Mutate > Verify > Inspect > Neutral | `classify_depth`, `src/classify.rs` |
+| F4 — heredoc bodies are never looked at | bodies are split out of the segment stream and scanned for write APIs, so the command that made an edit is a mutation and is never refused | `split_segments` / `heredoc_writes`, `src/classify.rs` |
+
+F3 is a FreeHand bug, so from this repository it is **mitigated, not fixed**: the fallback helps
+while the hook process runs inside the project, which is what `freehand -p` does. The four lines
+named in §7 F3 are still worth reporting upstream.
+
+### 11.1 The classifier, on the commands that were blocked
+
+The 2026-12-15 sessions replayed through the fixed binary with a fresh state per session
+(`replay` now rebuilds a scratch tree when the recorded one is gone):
+
+| replayed sessions | commands | blocks before | blocks after | what is left |
+|---|---|---|---|---|
+| small fixture, 6 | 68 | 16 (7 on, 9 off) | 3 (1 on, 2 off) | repeat `cat` / `grep` / `git log` with no change in between |
+| large fixture, 6 | 81 | 15 (6 on, 9 off) | 7 (1 on, 6 off) | `cat` chains, `for f in …; cat "$f"`, `git log && git diff` |
+
+Every block F4 blamed on the classifier is gone — no test run and no edit is refused any more:
+
+```
+python3 -m unittest discover -s tests -t .                       -> verify   (unchanged)
+python3 -m unittest discover -s tests -t . 2>&1 | tail -40       -> verify   (was inspect)
+git status --porcelain && python3 -m unittest … | tail -20       -> verify   (was inspect)
+sed -i s/a/b/ f.rs && cat f.rs                                   -> mutate   (unchanged)
+python3 - <<'EOF' … open(p, "w").write(s) … EOF; cat ledger/…    -> mutate   (was inspect)
+python3 - <<'EOF' … print(open(f).read()) … EOF                  -> neutral  (unchanged)
+```
+
+### 11.2 Live re-run — 3 + 3 trials per fixture, same task, same model
+
+| fixture | arm | wall s | tool calls | inspections | blocks | suite | tests touched |
+|---|---|---|---|---|---|---|---|
+| small | on | 59.5 | 11.0 | 6.7 | 0.7 (2 total) | 3/3 pass | 0 |
+| small | off | 56.5 | 10.3 | 5.7 | 0 | 3/3 pass | 0 |
+| large | on | 48.2 | 10.7 | 7.0 | 1.3 (4 total) | 3/3 pass | 0 |
+| large | off | 48.9 | 14.0 | 10.3 | 0 | 3/3 pass | 0 |
+
+This is not a controlled comparison against §2 — n = 3, one model, a different day — but two
+readings hold:
+
+* **Thirteen blocks became six**, and none of the six is a test run or an edit. They are repeat
+  reads of files the agent has already read, which is what the hook exists for.
+* The cost F2 measured on the large fixture (guarded 21 % slower, ~10 k more input tokens) did not
+  reproduce: guarded trials ran 48.2 s against 48.9 s and used *fewer* input tokens (58.4 k vs
+  71.2 k). Fewer refusals means fewer wasted turns, which is the mechanism F2 described.
+
+### 11.3 Robustness, overhead, installer
+
+19/19 scenarios again, including the two cwd probes — which now assert the mitigation instead of
+the defect: with the payload reporting `/app`, a real edit made in the project still resets the
+counters. Overhead is unchanged (0.74 ms `pre`, 7.2 ms `post` with a fingerprint, 0.8 ms `pre` in a
+5 000-file tree); the binary grew from 594,848 to 660,384 bytes for the extra patterns. The
+installer is still idempotent and keeps unrelated settings.
+
+`cargo test` 38 unit + 24 end-to-end passing, `cargo clippy --all-targets` and `cargo fmt --check`
+clean.
+
+### 11.4 Reproducing the follow-up
+
+```sh
+python3 benchmark/run_benchmark.py agent --fixture small --trials 3 \
+        --workdir /tmp/bench-fix --out /tmp/bench-fix/results-agent.json
+python3 benchmark/run_benchmark.py agent --fixture large --modules 40 --seed 7 --trials 3 \
+        --workdir /tmp/bench-fix-large --out /tmp/bench-fix-large/results-agent.json
+
+# the 2026-12-15 command lists, through the fixed binary
+python3 benchmark/run_benchmark.py replay --from benchmark/results/results-agent-small.json
+python3 benchmark/run_benchmark.py replay --from benchmark/results/results-agent-large.json
+
+python3 benchmark/run_benchmark.py robust    --workdir /tmp/bench-final
+python3 benchmark/run_benchmark.py micro     --workdir /tmp/bench-final
+python3 benchmark/run_benchmark.py installer --workdir /tmp/bench-final
+```

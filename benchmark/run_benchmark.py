@@ -495,15 +495,23 @@ def replay_session(project: Path, commands: list, guard: Path, root: Path, label
             "refusal_tokens_estimate": round(refusal_bytes / 4) if refusal_bytes else 0}
 
 
-def replay_mode(root: Path, source: Path) -> dict:
+def replay_mode(root: Path, source: Path, fixture: Path = FIXTURE) -> dict:
     """Counterfactual replay of every recorded trial in *source*."""
     data = json.loads(source.read_text(encoding="utf-8"))
     trials = data.get("agent", {}).get("trials", [])
     results = []
+    rebuilt = 0
     for trial in trials:
         project = Path(trial["project"])
         if not project.exists():
-            continue
+            # The scratch tree of the recorded run is long gone. Rebuild an
+            # equivalent one: the replay only needs a workspace to fingerprint,
+            # and the command list is what is actually being measured.
+            project = root / "replay-src" / ("%s-%d" % (trial["arm"], trial["trial"]))
+            if project.exists():
+                shutil.rmtree(project)
+            shutil.copytree(fixture, project, ignore=shutil.ignore_patterns("__pycache__"))
+            rebuilt += 1
         results.append(replay_session(project, trial["bash_calls"], guard_exists(), root,
                                       "%s-%d" % (trial["arm"], trial["trial"])))
     by_arm = {}
@@ -518,7 +526,8 @@ def replay_mode(root: Path, source: Path) -> dict:
                 "ms_per_command_mean": round(mean([c["ms_per_command"] for c in chosen]), 2),
                 "refusal_bytes_total": sum(c["refusal_bytes"] for c in chosen),
             }
-    return {"source": str(source), "sessions": results, "by_arm": by_arm}
+    return {"source": str(source), "fixture": str(fixture), "rebuilt_trees": rebuilt,
+            "sessions": results, "by_arm": by_arm}
 
 
 # -------------------------------------------------------------- robustness ---
@@ -565,20 +574,22 @@ def robustness(root: Path) -> dict:
         scenarios.append(row)
         return row
 
-    def fill(state_dir: Path, count: int = 9, payload_cwd: str | None = None) -> None:
+    def fill(state_dir: Path, count: int = 9, payload_cwd: str | None = None,
+             hook_cwd: Path | None = None) -> None:
         """Push the counters past the threshold with reads that change nothing.
 
         *payload_cwd* only changes the cwd reported inside the payload; the hook
-        process itself still runs somewhere real.
+        process itself runs in *hook_cwd*. State is keyed by the workspace the
+        guard resolves, so both have to point at the directory under test.
         """
         state_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, MOMENTUM_STATE_DIR=str(state_dir))
-        reported = payload_cwd or str(project)
+        reported = payload_cwd or str(hook_cwd or project)
         for index in range(count):
             run([str(guard), "pre"],
                 stdin_text=json.dumps({"session": "robust", "cwd": reported,
                                        "command": "cat ledger/fx.py"}),
-                env=env, cwd=str(project), timeout=30)
+                env=env, cwd=str(hook_cwd or project), timeout=30)
 
     def fill_fresh(label: str, count: int = 9) -> Path:
         """A state directory pushed past the threshold, ready to be read from."""
@@ -647,10 +658,12 @@ def robustness(root: Path) -> dict:
          env_extra={"MOMENTUM_STALE_SECS": "100"}, state=stale)
 
     # --- a real change resets ------------------------------------------------
-    resetting = base / "state-reset"
-    fill(resetting, count=5)
     scratch = base / "scratch"
     shutil.copytree(FIXTURE, scratch, ignore=shutil.ignore_patterns("__pycache__"))
+    # Fill the counters for this very directory: the state file is keyed by the
+    # workspace, so filling a different one would prove nothing.
+    resetting = base / "state-reset"
+    fill(resetting, count=5, hook_cwd=scratch)
     (scratch / "ledger" / "fx.py").write_text("# touched\n")
     run([str(guard), "post"], stdin_text=json.dumps({"session": "robust", "cwd": str(scratch),
                                                      "command": "echo hi"}),
@@ -664,15 +677,15 @@ def robustness(root: Path) -> dict:
     # --- the cwd FreeHand actually sends ------------------------------------
     # `freehand -p` attaches hooks before it loads the session config, so every
     # payload carries the DEFAULT_CONFIG workdir ("/app") instead of the project
-    # the agent is working in. The guard then fingerprints a directory that does
-    # not exist, `post` can never see a change, and counters are only cleared by
-    # a command the classifier calls a mutation. These two probes measure that.
+    # the agent is working in. FreeHand cannot be fixed from this repository, so
+    # the guard falls back to the directory its own process was started in
+    # whenever the reported cwd does not exist. These two probes measure what
+    # that buys: the counters must stay per project, and a real edit made in the
+    # project must still be seen even though the payload lies about the cwd.
     defect = base / "state-cwd-defect"
     fill(defect, count=5, payload_cwd="/app")
-    scratch2 = base / "scratch-cwd"
-    shutil.copytree(FIXTURE, scratch2, ignore=shutil.ignore_patterns("__pycache__"))
-    (scratch2 / "ledger" / "statements.py").write_text(
-        (scratch2 / "ledger" / "statements.py").read_text(encoding="utf-8") + "\n# edited by a script\n")
+    (project / "ledger" / "statements.py").write_text(
+        (project / "ledger" / "statements.py").read_text(encoding="utf-8") + "\n# edited by a script\n")
     body = json.dumps({"session": "robust", "cwd": "/app", "command": "python3 patch.py"})
     run([str(guard), "post"], stdin_text=body, env=dict(os.environ, MOMENTUM_STATE_DIR=str(defect)),
         cwd=str(project), timeout=30)
@@ -680,14 +693,14 @@ def robustness(root: Path) -> dict:
         {"session": "robust", "cwd": "/app", "command": "cat ledger/statements.py"}),
         env=dict(os.environ, MOMENTUM_STATE_DIR=str(defect)), cwd=str(project), timeout=30)
     scenarios.append({"scenario": "real edit, payload cwd is /app (what FreeHand sends)",
-                      "expectation": "block (1) - the edit is invisible to the guard",
-                      "exit": after[0], "ok": after[0] == 1,
-                      "detail": "counter not reset: fingerprint unavailable"})
+                      "expectation": "allow (0) - the guard falls back to its own cwd",
+                      "exit": after[0], "ok": after[0] == 0,
+                      "detail": "counter reset: the hook process cwd is the project"})
 
     fixed = base / "state-cwd-fixed"
-    fill(fixed, count=5)
     scratch3 = base / "scratch-cwd-fixed"
     shutil.copytree(FIXTURE, scratch3, ignore=shutil.ignore_patterns("__pycache__"))
+    fill(fixed, count=5, hook_cwd=scratch3)
     (scratch3 / "ledger" / "statements.py").write_text(
         (scratch3 / "ledger" / "statements.py").read_text(encoding="utf-8") + "\n# edited by a script\n")
     body = json.dumps({"session": "robust", "cwd": str(scratch3), "command": "python3 patch.py"})
@@ -695,7 +708,7 @@ def robustness(root: Path) -> dict:
         cwd=str(scratch3), timeout=30)
     after = run([str(guard), "pre"], stdin_text=json.dumps(
         {"session": "robust", "cwd": str(scratch3), "command": "cat ledger/statements.py"}),
-        env=dict(os.environ, MOMENTUM_STATE_DIR=str(fixed)), cwd=str(project), timeout=30)
+        env=dict(os.environ, MOMENTUM_STATE_DIR=str(fixed)), cwd=str(scratch3), timeout=30)
     scenarios.append({"scenario": "same edit, payload cwd is the real project",
                       "expectation": "allow (0) - the fingerprint sees the change",
                       "exit": after[0], "ok": after[0] == 0,
