@@ -1,0 +1,81 @@
+{
+  "micro": {
+    "baseline_true": {
+      "label": "/bin/true (process spawn floor)",
+      "samples": 40,
+      "mean_ms": 0.256,
+      "p50_ms": 0.217,
+      "p90_ms": 0.258,
+      "p99_ms": 1.604,
+      "max_ms": 1.604
+    },
+    "version": {
+      "label": "momentum-guard version (no stdin)",
+      "samples": 100,
+      "mean_ms": 0.911,
+      "p50_ms": 0.884,
+      "p90_ms": 1.009,
+      "p99_ms": 1.804,
+      "max_ms": 1.804
+    },
+    "pre_state_hit": {
+      "label": "pre, state already recorded (no fingerprint)",
+      "samples": 40,
+      "mean_ms": 0.869,
+      "p50_ms": 0.868,
+      "p90_ms": 0.924,
+      "p99_ms": 0.955,
+      "max_ms": 0.955
+    },
+    "post_fingerprint": {
+      "label": "post, fingerprint of the fixture (17 files)",
+      "samples": 40,
+      "mean_ms": 6.326,
+      "p50_ms": 6.276,
+      "p90_ms": 6.645,
+      "p99_ms": 7.373,
+      "max_ms": 7.373
+    },
+    "post_bigtree": {
+      "label": "post, fingerprint of a 5000-file tree",
+      "samples": 40,
+      "mean_ms": 6.22,
+      "p50_ms": 6.179,
+      "p90_ms": 6.772,
+      "p99_ms": 6.892,
+      "max_ms": 6.892
+    },
+    "pre_bigtree": {
+      "label": "pre, in a 5000-file tree",
+      "samples": 40,
+      "mean_ms": 1.013,
+      "p50_ms": 0.971,
+      "p90_ms": 1.205,
+      "p99_ms": 1.353,
+      "max_ms": 1.353
+    },
+    "classify": {
+      "label": "classify (debug mode)",
+      "samples": 100,
+      "mean_ms": 0.9,
+      "p50_ms": 0.891,
+      "p90_ms": 0.976,
+      "p99_ms": 1.092,
+      "max_ms": 1.092
+    },
+    "binary_bytes": 660384
+  },
+  "meta": {
+    "generated_at": "2026-12-16T11:05:03+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/bench-reverify",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}
