@@ -11,6 +11,9 @@ classifier and accounts for seven of the thirteen blocks.
 
 **Both are fixed on `hub/next` (2026-12-16); §11 re-measures the guard afterwards.**
 
+**Re-verified on 2026-12-16 from a clean clone of `hub/next` with a freshly installed toolchain (§12): the replay block counts, the classifier, robustness, the installer and the no-regression
+result all reproduce exactly; the end-to-end wall-clock deltas do not, in either direction.**
+
 | | |
 |---|---|
 | Host | Linux 6.18.56 aarch64, rustc 1.100.1, Python 3.11.2 |
@@ -317,14 +320,17 @@ and preserves unrelated settings, and the code passes `cargo test`, `clippy` and
 ## 8. Limitations
 
 * **n = 3 per arm, one model, one task.** Wall-clock and token deltas are indicative, not
-  significant; the blocked-command evidence is the reliable part.
+  significant; the blocked-command evidence is the reliable part. §12.6 shows the sign of the
+  wall-clock delta flipping between three runs of the same comparison, so read the §2.1/§2.2
+  and §11.2 timings as noise and quote the per-command cost from §4 instead.
 * **The model is unusually good at batching reads**, so it sits close to the threshold. A weaker
   model would fire the guard far more often, and F2/F4 would matter more.
 * **Replay uses the final tree**, so it cannot reproduce mid-session resets (see §3).
-* **FreeHand headless cwd bug (F3)** means the live `on` arm measured the guard in a degraded
-  mode: no change detection at all. The block *decisions* are still valid (they depend only on the
+* **FreeHand headless cwd bug (F3)** meant the live `on` arm of the 2026-12-15 run measured the
+  guard in a degraded mode: no change detection at all. The block *decisions* are still valid (they depend only on the
   command classifier and the counters), but the resets that would normally cancel them did not
-  happen — which is precisely why the false blocks in F3/F4 show up.
+  happen — which is precisely why the false blocks in F3/F4 show up. §11 mitigates it and
+  §12.5 re-checks the mitigation on a second host, so the §11/§12 numbers are not affected.
 
 ---
 
@@ -378,6 +384,10 @@ The raw JSON behind every table is checked in under `benchmark/results/`:
 
 `benchmark/results/post-fix/` holds the same set of files, re-measured after the F3/F4 fixes
 (§11). File names match, so the two runs can be diffed mode by mode.
+
+`benchmark/results/reverify/` holds the same seven files a third time, measured on
+2026-12-16 from a clean clone of `hub/next` with a freshly installed toolchain (§12).
+File names match across all three directories, so the runs can be diffed mode by mode.
 
 ---
 
@@ -463,3 +473,173 @@ python3 benchmark/run_benchmark.py robust    --workdir /tmp/bench-final
 python3 benchmark/run_benchmark.py micro     --workdir /tmp/bench-final
 python3 benchmark/run_benchmark.py installer --workdir /tmp/bench-final
 ```
+
+---
+
+## 12. Independent re-verification (2026-12-16, clean clone of `hub/next`)
+
+Everything above was measured on a working tree that has since been merged (`3425f9e`). This run
+repeats all five modes from a fresh clone of that commit, with `target/` empty and a toolchain
+installed from scratch, to answer two questions: does the merged tree still behave as documented,
+and were the headline numbers a property of the guard or of one machine on one day?
+
+| | |
+|---|---|
+| Host | Linux 6.18.56 aarch64, Debian 12, Python 3.11.2 |
+| Toolchain | `rustup` stable installed fresh for this run, `rustc 1.100.1` — the version §1 already names |
+| Repo | clean clone of `hub/next` at `3425f9e`, `cargo build --release` from an empty `target/` |
+| Agent | `freehand 0.1.5`, headless (`freehand --json -p`), `Qwen4-35B-A3B-Spark` via `openai-chat` at `127.0.0.1:8090/v1`, `reasoning_effort=xhigh` |
+| Guard | rebuilt from source: 660,384 bytes, i.e. the same size §11.3 reports |
+| Raw JSON | `benchmark/results/reverify/` (same file names as `results/` and `results/post-fix/`) |
+
+### 12.1 Build, tests, smoke
+
+| check | result |
+|---|---|
+| `cargo build --release` | ok, 660,384 bytes |
+| `cargo test --release` | 38 unit + 24 end-to-end, 0 failed |
+| `cargo clippy --release --all-targets` | clean |
+| `cargo fmt --check` | clean |
+| `examples/demo.sh` | blocks the sixth consecutive read, then allows the heredoc edit and the read after it |
+
+### 12.2 Replay — identical, block for block
+
+The 2026-12-15 command lists replayed through the rebuilt binary, fresh state per session, scratch
+trees rebuilt because the recorded ones are gone (`rebuilt_trees: 6` in each file):
+
+| fixture | commands | blocks in §11.1 | blocks here | refusal bytes | hook ms / command |
+|---|---|---|---|---|---|
+| small | 68 | 3 (1 on, 2 off) | **3 (1 on, 2 off)** | 3,734 → **3,734** | 7.9 → 7.7 |
+| large | 81 | 7 (1 on, 6 off) | **7 (1 on, 6 off)** | 9,546 → **9,546** | 8.2 → 7.2 |
+
+The refusal byte counts are equal to the byte, and so is the split between arms: the guard's
+decision and its message text are a deterministic function of the command list alone. That makes
+replay the most trustworthy measurement in this document — unlike §2 it does not involve a model,
+a network, or a sample of three.
+
+### 12.3 The §11.1 classifier table, re-checked against the rebuilt binary
+
+The same ten lines, expected values from §11.1 and the README, read back out of the rebuilt
+binary with `momentum-guard classify`. The five `verify` / `mutate` rows are exactly the cases
+F4 blamed on the least-progressive-segment rule.
+
+| command | expected | rebuilt binary says |
+|---|---|---|
+| `python3 -m unittest discover -s tests -t .` | verify | verify |
+| `python3 -m unittest discover -s tests -t . 2>&1 \| tail -40` | verify | verify |
+| `git status --porcelain && python3 -m unittest … \| tail -20` | verify | verify |
+| `sed -i s/a/b/ f.rs && cat f.rs` | mutate | mutate |
+| `python3 - <<'EOF' … open(p, "w").write(s) … EOF; cat ledger/…` | mutate | mutate |
+| `python3 - <<'EOF' … print(open(f).read()) … EOF` | neutral | neutral |
+| `cat src/main.rs \| rg "fn main"` (README example) | inspect | inspect |
+| `cargo test 2>&1 \| tail -5` | verify | verify |
+| `pytest -q && git status` | verify | verify |
+| `echo hi > notes.md` | mutate | mutate |
+
+### 12.4 Live trials — a third sample of the same comparison
+
+3 + 3 trials per fixture, same task, same model, one fresh `git init` copy per trial:
+
+| fixture | arm | suite | wall s mean / median | tool calls | inspections | blocked | input tok | output tok |
+|---|---|---|---|---|---|---|---|---|
+| small | on | 3/3 pass | 33.2 / 38.0 | 9.3 | 5.3 | 0 | 64.9 k | 2.7 k |
+| small | off | 3/3 pass | 27.1 / 26.0 | 10.3 | 6.3 | 0 | 52.6 k | 2.3 k |
+| large | on | 3/3 pass | 53.0 / 54.6 | 13.7 | 9.0 | 5 (1.7 / trial) | 79.2 k | 4.7 k |
+| large | off | 3/3 pass | 32.4 / 32.7 | 12.0 | 8.3 | 0 | 65.6 k | 2.9 k |
+
+Per trial, wall clock in seconds — small `on` 42.5 / 38.0 / 19.0, `off` 19.2 / 36.2 / 26.0;
+large `on` 39.8 / 54.6 / 64.5, `off` 37.0 / 32.7 / 27.4.
+
+**No regression, and the blocks are the good kind.** 6/6 suites pass, no trial touched `tests/`,
+and the five blocked commands — all in the guarded arm, on the 40-module fixture — re-classify as
+`inspect` and are all repeat reads of region modules the agent had already read:
+
+```
+large on-1  cd … && for f in ledger/regions/*.py; do echo "=== $f"; cat "$f"; done
+large on-2  cd … && cat -n ledger/regions/rhine.py && echo "=====" && cat ledger/regions/alpine.py …
+large on-2  cd … && for f in ledger/regions/*.py; do echo "===== $f"; cat $f; done | head -300
+large on-2  cat /tmp/…/ledger/regions/rhine.py            (third read of the same file)
+large on-3  cd … && for f in ledger/regions/*.py; do echo "=== $f"; cat "$f"; done
+```
+
+That is the behaviour the hook exists for, with no test run and no edit among them. The small
+fixture drew no blocks at all this time: the model solves it in 6–13 tool calls and stays under the
+threshold of 5 consecutive inspections.
+
+### 12.5 Overhead, robustness, installer
+
+`micro`, 40–100 samples per row, idle host:
+
+| operation | n | mean ms | p50 | p90 | p99 |
+|---|---|---|---|---|---|
+| `/bin/true` (process-spawn floor) | 40 | 0.256 | 0.217 | 0.258 | 1.604 |
+| `momentum-guard version` | 100 | 0.911 | 0.884 | 1.009 | 1.804 |
+| `pre`, state already recorded | 40 | 0.869 | 0.868 | 0.924 | 0.955 |
+| `post`, fingerprint of the 17-file fixture | 40 | 6.326 | 6.276 | 6.645 | 7.373 |
+| `post`, fingerprint of a 5,000-file tree | 40 | 6.220 | 6.179 | 6.772 | 6.892 |
+| `pre`, inside a 5,000-file tree | 40 | 1.013 | 0.971 | 1.205 | 1.353 |
+| `classify` | 100 | 0.900 | 0.891 | 0.976 | 1.092 |
+
+The hot path is ~0.2 ms slower than §11.3 measured (0.87 ms vs 0.74 ms `pre`), which is host noise
+of the same size as the whole effect: the `post` fingerprint is *faster* here (6.3 ms vs 7.2 ms).
+Either way the worst call is 7.4 ms p99 against the 5 s hook timeout — 0.15 % of the budget.
+
+`robust`: **19 / 19** scenarios behaved as documented, including the two cwd probes, which still
+assert the F3 mitigation (a real edit resets the counters even when the payload reports `/app`).
+`installer`: both runs exit 0, one `pre_bash` and one `post_bash` entry after two runs, one
+`config.json.bak-*`, unrelated settings preserved, 5 reads allowed then 3 of 8 refused.
+
+### 12.6 What reproduces, and what does not
+
+Reproduces exactly: the replay block counts and refusal bytes, the classifier table, robustness,
+installer idempotence, the binary size, the test counts, and — the claim that matters most — that
+guarding a session never turns a solvable task into an unsolved one (6/6 suites, tests untouched,
+in all three runs).
+
+Does not reproduce: **the end-to-end wall-clock story.** The guarded arm is slower here on both
+fixtures, which is the opposite sign to §11.2:
+
+| large fixture, guarded vs unguarded | §2.2 (12-15) | §11.2 (12-16) | §12.4 (this run) |
+|---|---|---|---|
+| wall clock on / off | 84.3 s / 69.8 s (**+21 %**) | 48.2 s / 48.9 s (**−1 %**) | 53.0 s / 32.4 s (**+64 %**) |
+| input tokens on / off | 93.4 k / 83.6 k (+12 %) | 58.4 k / 71.2 k (−18 %) | 79.2 k / 65.6 k (+21 %) |
+
+| small fixture, guarded vs unguarded | §2.1 | §11.2 | §12.4 |
+|---|---|---|---|
+| wall clock on / off | 71.5 s / 70.4 s (+2 %) | 59.5 s / 56.5 s (+5 %) | 33.2 s / 27.1 s (+23 %) |
+
+The spread *within* one arm is larger than the difference *between* arms (large `on` runs 39.8 s
+and 64.5 s on the same fixture), so at n = 3 these deltas cannot resolve a hook that costs
+~0.15 s per session in total. Two honest conclusions:
+
+* **F2 and its §11.2 rebuttal are both noise.** Quote the per-command cost from §4/§12.5
+  (0.7–0.9 ms `pre`, ~6 ms `post`, ≤12 ms end to end per bash call) when the overhead question
+  comes up, not the wall clock of three trials. A wall-clock claim needs on the order of 30
+  trials per arm and a fixed output budget, which this harness does not have.
+* **The block evidence is the durable part**, and it got stronger across runs: 13 blocks of which 7
+  were classifier false positives (2026-12-15) → 6, all genuine (post-fix) → 5 here, all genuine
+  repeat reads. The classifier fixes and the fail-open rule hold on a machine that has never seen
+  this benchmark before.
+
+### 12.7 How to reproduce this run
+
+```sh
+rustup toolchain install stable --profile minimal --component clippy,rustfmt
+cargo build --release && cargo test --release      # 38 unit + 24 end-to-end
+
+python3 benchmark/run_benchmark.py agent --fixture small --trials 3 \
+        --workdir /tmp/bench-reverify/agent-small --out /tmp/bench-reverify/agent-small.json
+python3 benchmark/run_benchmark.py agent --fixture large --modules 40 --seed 7 --trials 3 \
+        --timeout 1500 --workdir /tmp/bench-reverify/agent-large --out /tmp/bench-reverify/agent-large.json
+
+python3 benchmark/run_benchmark.py replay --from benchmark/results/results-agent-small.json
+python3 benchmark/run_benchmark.py replay --from benchmark/results/results-agent-large.json
+python3 benchmark/run_benchmark.py robust   --workdir /tmp/bench-reverify/robust
+python3 benchmark/run_benchmark.py micro    --samples 40 --big-tree-files 5000 --workdir /tmp/bench-reverify
+python3 benchmark/run_benchmark.py installer --workdir /tmp/bench-reverify
+
+python3 benchmark/summarize.py benchmark/results/reverify/*.json
+```
+
+The live runs take about eleven minutes end to end on this host; replay, robustness, micro and
+installer take a few seconds between them.
