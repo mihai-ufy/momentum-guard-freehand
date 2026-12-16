@@ -1,0 +1,40 @@
+{
+  "installer": {
+    "first": {
+      "exit": 0,
+      "tail": [
+        "    classify python3 tool.py          -> neutral (unclassified: python3)",
+        "done. Start a new FreeHand session (or restart it) to pick up the hooks."
+      ]
+    },
+    "second": {
+      "exit": 0,
+      "tail": [
+        "    classify python3 tool.py          -> neutral (unclassified: python3)",
+        "done. Start a new FreeHand session (or restart it) to pick up the hooks."
+      ]
+    },
+    "pre_bash_entries": 1,
+    "post_bash_entries": 1,
+    "binary_installed": true,
+    "backups": [
+      "config.json.bak-20261216-003923"
+    ],
+    "other_settings_kept": true,
+    "reads_allowed_before_block": 5,
+    "reads_refused": 3
+  },
+  "meta": {
+    "generated_at": "2026-12-16T00:39:23+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/momentum-bench-final",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}

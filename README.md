@@ -5,7 +5,7 @@ A FreeHand lifecycle hook that stops an agent from **reading its way in circles*
 Small open-weight models on FreeHand often burn a whole turn on `cat`, `grep`,
 `ls` and `rg`: the agent re-reads files it already read, loses the thread, and
 never gets to the part where it actually edits something. `momentum-guard` is a
-dependency-free Rust binary (about 600 KB, ~1 ms startup) that watches that behaviour and pushes back:
+dependency-free Rust binary (about 650 KB, ~1 ms startup) that watches that behaviour and pushes back:
 
 > after N read-only commands without a single file change, further read-only
 > commands are refused, and the refusal tells the model exactly what to do
@@ -55,11 +55,24 @@ Only **inspections** can be blocked. Every other command class always passes:
 | `mutate` | `sed -i`, `echo > file`, `rm`, `mv`, `mkdir`, `cp`, `touch`, `patch`, `tee`, `git add/commit/push`, `cargo add`, `pip install` | always allowed, **resets the counter immediately** |
 | `neutral` | anything the guard does not recognise | always allowed, does not reset the counter |
 
+A command is judged **as a whole**, not segment by segment: the most progressive
+part of it wins.
+
+* `python3 -m unittest discover -s tests 2>&1 | tail -40` is a test run - the
+  `tail` reads the *output*, not the tree - so it is never counted or blocked.
+* `git status --porcelain && pytest -q` is a test run for the same reason.
+* `sed -i s/a/b/ f.rs && cat f.rs` is an edit: the counter resets immediately.
+* A heredoc body is stdin for the program it is fed to, so it is read as what it
+  is rather than as shell. `python3 - <<'PY'` whose body writes a file is an
+  edit - which is how agents patch files now - and resets the counter; a body
+  that only reads is not progress, but is never blocked either.
+
 Two rules matter for the design:
 
 1. **Fail open.** If the payload cannot be parsed, `git` is missing, the state
-   file is corrupt, the guard panics, or a timeout is hit, the command is
-   allowed. A guard that wedges an agent is worse than no guard.
+   file is corrupt, the workspace cannot be inspected, the guard panics, or a
+   timeout is hit, the command is allowed. A guard that wedges an agent is worse
+   than no guard.
 2. **Only inspections are blocked.** Tests, builds, edits, deletes and
    `git push` are never refused, whatever the counter says.
 
@@ -90,6 +103,19 @@ git status --porcelain  ->  list of paths  ->  hash of (path, size, mtime, conte
 * If fingerprinting is impossible (no `git`, no read permission, budget blown),
   the fingerprint is `unavailable` and **the counters are left alone** - a guard
   hiccup must not look like progress.
+
+### Which directory counts
+
+The workspace is the `cwd` the payload reports. When that path does not exist
+the guard falls back to the directory the hook process itself was started in:
+`freehand --json -p` attaches its hooks before the session config is loaded, so
+a headless payload can carry the default workdir (`/app`) no matter where the
+agent works. Trusting that would collapse every project into one state file and
+leave the fingerprint permanently unavailable.
+
+If neither directory can be inspected, the guard has no evidence that the agent
+stopped making progress, so it allows the command instead of blocking on an
+assumption.
 
 ## Installation
 
@@ -181,13 +207,17 @@ the guard blocking the sixth read and letting the edit through.
   inside `python3 -c 'open("f").read()'` is classified `neutral` and is allowed
   (fail open). Adding patterns to `INSPECTORS` / `MUTATORS` in `src/classify.rs`
   is a one-line change.
+* Heredoc bodies are matched against a list of write APIs (`open(..., "w")`,
+  `Path.write_text`, `shutil.move`, ...) and mutating programs, never executed.
+  A body that writes in a way the list does not know is `neutral`: allowed, and
+  not counted as progress.
 * Fingerprints are content-based but path-based: renaming a file changes the
   fingerprint, which is what we want (the agent did something).
 
 ## Development
 
 ```sh
-cargo test          # 33 unit tests + 20 end-to-end tests, no network needed
+cargo test          # 38 unit tests + 24 end-to-end tests, no network needed
 cargo clippy --all-targets
 cargo build --release
 ```

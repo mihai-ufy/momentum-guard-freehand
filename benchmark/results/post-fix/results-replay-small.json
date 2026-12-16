@@ -1,0 +1,112 @@
+{
+  "replay": {
+    "source": "benchmark/results/results-agent-small.json",
+    "fixture": "/data/workspace/benchmark/fixture",
+    "rebuilt_trees": 6,
+    "sessions": [
+      {
+        "label": "on-1",
+        "commands": 12,
+        "allowed": 11,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-1/project && sed -n '1,60p' tests/test_statements.py && echo \"=== test_fx ===\" && cat tests/test_fx.py"
+        ],
+        "hook_ms": 88.9,
+        "ms_per_command": 7.41,
+        "refusal_bytes": 1220,
+        "refusal_tokens_estimate": 305
+      },
+      {
+        "label": "off-1",
+        "commands": 10,
+        "allowed": 9,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-1/project && grep -rn \"legacy\\|_legacy_line\" --include=\"*.py\" . "
+        ],
+        "hook_ms": 67.7,
+        "ms_per_command": 6.77,
+        "refusal_bytes": 1174,
+        "refusal_tokens_estimate": 294
+      },
+      {
+        "label": "on-2",
+        "commands": 11,
+        "allowed": 11,
+        "blocked": 0,
+        "blocked_commands": [],
+        "hook_ms": 86.9,
+        "ms_per_command": 7.9,
+        "refusal_bytes": 0,
+        "refusal_tokens_estimate": 0
+      },
+      {
+        "label": "off-2",
+        "commands": 12,
+        "allowed": 12,
+        "blocked": 0,
+        "blocked_commands": [],
+        "hook_ms": 96.8,
+        "ms_per_command": 8.07,
+        "refusal_bytes": 0,
+        "refusal_tokens_estimate": 0
+      },
+      {
+        "label": "on-3",
+        "commands": 11,
+        "allowed": 11,
+        "blocked": 0,
+        "blocked_commands": [],
+        "hook_ms": 97.5,
+        "ms_per_command": 8.86,
+        "refusal_bytes": 0,
+        "refusal_tokens_estimate": 0
+      },
+      {
+        "label": "off-3",
+        "commands": 12,
+        "allowed": 11,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-3/project && git log --oneline -15 && echo \"--- status ---\" && git status --short"
+        ],
+        "hook_ms": 99.3,
+        "ms_per_command": 8.28,
+        "refusal_bytes": 1340,
+        "refusal_tokens_estimate": 335
+      }
+    ],
+    "by_arm": {
+      "off": {
+        "sessions": 3,
+        "commands_mean": 11.3,
+        "blocked_mean": 0.7,
+        "blocked_total": 2,
+        "ms_per_command_mean": 7.71,
+        "refusal_bytes_total": 2514
+      },
+      "on": {
+        "sessions": 3,
+        "commands_mean": 11.3,
+        "blocked_mean": 0.3,
+        "blocked_total": 1,
+        "ms_per_command_mean": 8.06,
+        "refusal_bytes_total": 1220
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-12-16T00:32:41+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/momentum-bench-replay",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}

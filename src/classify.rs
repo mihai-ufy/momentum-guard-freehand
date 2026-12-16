@@ -321,7 +321,7 @@ fn classify_depth(command: &str, depth: usize) -> Verdict {
         );
     }
 
-    let segments = split_segments(trimmed);
+    let (segments, bodies) = split_segments(trimmed);
     let mut programs: Vec<String> = Vec::new();
     let mut saw_inspect = false;
     let mut saw_verify = false;
@@ -351,11 +351,17 @@ fn classify_depth(command: &str, depth: usize) -> Verdict {
         programs.join(", ")
     };
 
-    if saw_inspect {
+    // The most progressive segment decides. A pipeline is judged as a whole, so
+    // `pytest -q | tail -40` is still a test run and `git status && pytest` is
+    // still a test run: the trailing `tail` reads the *output*, not the tree.
+    // A heredoc that writes is an edit too - `python3 - <<'PY'` is how agents
+    // patch files now, and blocking the command that made the change would be
+    // the worst possible false positive.
+    if bodies.iter().any(|body| heredoc_writes(body)) {
         return Verdict::new(
-            Action::Inspect,
+            Action::Mutate,
             program,
-            format!("read-only inspection: {}", summary),
+            format!("heredoc body changes files: {}", summary),
         );
     }
     if saw_verify {
@@ -365,11 +371,166 @@ fn classify_depth(command: &str, depth: usize) -> Verdict {
             format!("verification run: {}", summary),
         );
     }
+    if saw_inspect {
+        return Verdict::new(
+            Action::Inspect,
+            program,
+            format!("read-only inspection: {}", summary),
+        );
+    }
     Verdict::new(
         Action::Neutral,
         program,
         format!("unclassified: {}", summary),
     )
+}
+
+/// Programs and methods that write through a heredoc body. The body is stdin
+/// for the introducer line, so it is usually Python rather than shell.
+const BODY_WRITES: &[&str] = &[
+    ".write(",
+    ".writelines(",
+    ".writerow(",
+    ".writerows(",
+    ".write_text(",
+    ".write_bytes(",
+    ".touch()",
+    ".truncate(",
+    "shutil.copy",
+    "shutil.move",
+    "shutil.rmtree",
+    "shutil.make_archive",
+    "os.remove(",
+    "os.unlink(",
+    "os.rename(",
+    "os.replace(",
+    "os.mkdir(",
+    "os.makedirs(",
+    "os.rmdir(",
+    "os.removedirs(",
+    "os.symlink(",
+    "os.truncate(",
+    "json.dump(",
+    "pickle.dump(",
+    ".to_csv(",
+];
+
+/// Longest run of an `open(...)` argument list that is worth scanning.
+const ARGUMENT_SCAN_CHARS: usize = 200;
+
+/// Did a heredoc body change the workspace?
+///
+/// `python3 - <<'PY'` with a body that writes a file is a mutation, not an
+/// inspection: the agent did the work and then asked to see it. Judging the
+/// body as shell would be wrong (`open(f, "w")` is not a redirection), so the
+/// body is looked for write APIs instead, plus the mutating programs a shell
+/// heredoc would run.
+fn heredoc_writes(body: &str) -> bool {
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        if BODY_WRITES.iter().any(|signal| line.contains(signal)) || opens_for_write(line) {
+            return true;
+        }
+        if let Some(first) = tokenize(line).first() {
+            if MUTATORS.contains(&basename(first).as_str()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when the line calls `open(...)` with a mode that writes.
+fn opens_for_write(line: &str) -> bool {
+    let mut rest = line.to_string();
+    while let Some(start) = rest.find("open(") {
+        let tail: String = rest[start + "open(".len()..]
+            .chars()
+            .take(ARGUMENT_SCAN_CHARS)
+            .collect();
+        let arguments = match tail.find(')') {
+            Some(end) => tail[..end].to_string(),
+            None => tail,
+        };
+        if opens_with_write_mode(&arguments) {
+            return true;
+        }
+        rest = arguments;
+    }
+    false
+}
+
+fn opens_with_write_mode(arguments: &str) -> bool {
+    let parts = split_arguments(arguments);
+    // Positional mode: `open(path, "w")`.
+    if parts
+        .get(1)
+        .map(|mode| is_write_mode(mode))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    // Keyword mode: `open(path, mode="a")`.
+    parts.iter().any(|part| match part.split_once('=') {
+        Some((_, value)) => is_write_mode(value),
+        None => false,
+    })
+}
+
+/// Split an argument list on top-level commas, keeping quoted runs together.
+fn split_arguments(arguments: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for c in arguments.chars() {
+        if let Some(open) = quote {
+            current.push(c);
+            if c == open {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                current.push(c);
+            }
+            ',' if depth == 0 => parts.push(std::mem::take(&mut current)),
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() {
+        parts.push(current);
+    }
+    parts.iter().map(|part| part.trim().to_string()).collect()
+}
+
+/// True for a mode string that writes: `w`, `a`, `x`, `wb`, `r+`, `a+`.
+/// A filename (`"a.txt"`) is not a mode, so the character set is restricted.
+fn is_write_mode(raw: &str) -> bool {
+    let token = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    if token.is_empty() || token.chars().count() > 4 {
+        return false;
+    }
+    if !token
+        .chars()
+        .all(|c| matches!(c, 'r' | 'w' | 'a' | 'x' | 'b' | 't' | '+'))
+    {
+        return false;
+    }
+    !token.starts_with('r') && token.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'))
 }
 
 fn classify_segment(segment: &str, depth: usize) -> Verdict {
@@ -914,58 +1075,190 @@ fn basename(path: &str) -> String {
 
 /// Split on unquoted shell separators, keeping quoting state so that
 /// `grep 'a|b'` is not torn apart.
-fn split_segments(command: &str) -> Vec<String> {
-    let mut segments = Vec::new();
+///
+/// Heredoc bodies come back separately: the lines between `<<MARK` and `MARK`
+/// are stdin for the program on the introducer line, not shell commands. Leaving
+/// them in the segment stream would judge `open(f, "w")` as a redirection and
+/// `print(a > b)` as a write, and it would hide the one question that matters -
+/// whether the agent edited something through stdin.
+fn split_segments(command: &str) -> (Vec<String>, Vec<String>) {
+    let chars: Vec<char> = command.chars().collect();
+    let mut segments: Vec<String> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
-    let mut depth = 0usize;
+    // Heredoc markers whose body starts on the next line.
+    let mut pending: Vec<String> = Vec::new();
+    let mut index = 0usize;
 
-    for c in command.chars() {
+    while index < chars.len() {
+        let c = chars[index];
         if escaped {
             current.push(c);
             escaped = false;
+            index += 1;
             continue;
         }
-        if let Some(q) = quote {
+        if let Some(open) = quote {
             current.push(c);
-            if c == q {
+            if c == open {
                 quote = None;
-            } else if c == '\\' && q == '"' {
+            } else if c == '\\' && open == '"' {
                 escaped = true;
             }
+            index += 1;
             continue;
         }
         match c {
             '\\' => {
                 current.push(c);
                 escaped = true;
+                index += 1;
             }
             '\'' | '"' => {
                 current.push(c);
                 quote = Some(c);
+                index += 1;
             }
+            '<' if chars.get(index + 1) == Some(&'<') && chars.get(index + 2) == Some(&'<') => {
+                // `<<<` is a here-string: one word of stdin, no body to split out.
+                current.push_str("<<<");
+                index += 3;
+            }
+            '<' if chars.get(index + 1) == Some(&'<') => match heredoc_marker(&chars, index) {
+                Some((marker, next)) => {
+                    current.push_str("<<");
+                    if !marker.is_empty() {
+                        pending.push(marker);
+                    }
+                    index = next;
+                }
+                None => {
+                    current.push(c);
+                    index += 1;
+                }
+            },
             '(' => {
-                depth += 1;
                 current.push(c);
+                index += 1;
             }
             ')' => {
-                depth = depth.saturating_sub(1);
                 current.push(c);
+                index += 1;
+            }
+            '\n' | '\r' if !pending.is_empty() => {
+                // The line that opened the heredocs ends here; the lines below
+                // it belong to those heredocs.
+                let markers = std::mem::take(&mut pending);
+                push_segment(&mut current, &mut segments);
+                index += 1;
+                for marker in &markers {
+                    bodies.push(heredoc_body(&chars, &mut index, marker));
+                }
             }
             '|' | '&' | ';' | '\n' | '\r' => {
-                if !current.trim().is_empty() {
-                    segments.push(current.clone());
-                }
-                current.clear();
+                push_segment(&mut current, &mut segments);
+                index += 1;
             }
-            _ => current.push(c),
+            _ => {
+                current.push(c);
+                index += 1;
+            }
         }
     }
-    if !current.trim().is_empty() {
-        segments.push(current);
+    push_segment(&mut current, &mut segments);
+    (segments, bodies)
+}
+
+fn push_segment(current: &mut String, segments: &mut Vec<String>) {
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        segments.push(trimmed.to_string());
     }
-    segments
+    current.clear();
+}
+
+/// Read a heredoc introducer at `start` and return its marker together with the
+/// index to resume from. `None` when what follows is not a marker (`<<<`
+/// here-strings are rejected by the caller, `<<` with no word is not a heredoc).
+fn heredoc_marker(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let mut index = start + 2;
+    while index < chars.len() && (chars[index] == ' ' || chars[index] == '\t') {
+        index += 1;
+    }
+    // `<<-EOF`: the dash asks the shell to strip leading tabs from the body and
+    // the terminator; it is not part of the name.
+    if chars.get(index) == Some(&'-') {
+        index += 1;
+    }
+    let quote = match chars.get(index) {
+        Some('&') => return None,
+        Some(&q) if q == '\'' || q == '"' => Some(q),
+        _ => None,
+    };
+    if quote.is_some() {
+        index += 1;
+    }
+    let mut marker = String::new();
+    while index < chars.len() && !chars[index].is_whitespace() {
+        marker.push(chars[index]);
+        index += 1;
+    }
+    if marker.is_empty() {
+        return None;
+    }
+    // The closing quote of `<<'EOF'` came off the end of the scanned word.
+    if let Some(quote) = quote {
+        if marker.ends_with(quote) {
+            marker.pop();
+        } else if chars.get(index) == Some(&quote) {
+            index += 1;
+        }
+    }
+    Some((marker, index))
+}
+
+/// Consume the lines that form one heredoc body, starting at `index` (the first
+/// character of the line below the introducer). `index` is left pointing at
+/// whatever follows the terminator, so a command chained onto the terminator
+/// line (`EOF; cat notes.txt`) is still classified as shell.
+fn heredoc_body(chars: &[char], index: &mut usize, marker: &str) -> String {
+    let mut body = String::new();
+    let mut cursor = *index;
+
+    while cursor < chars.len() {
+        let line_start = cursor;
+        let mut line = String::new();
+        while cursor < chars.len() && chars[cursor] != '\n' && chars[cursor] != '\r' {
+            line.push(chars[cursor]);
+            cursor += 1;
+        }
+        let trimmed = line.trim();
+        if trimmed == marker {
+            *index = (cursor + 1).min(chars.len());
+            return body;
+        }
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            // `EOF; cat notes.txt`: the heredoc ends at the marker and the rest
+            // of the line is ordinary shell again.
+            if rest.is_empty() || rest.starts_with([';', '|', '&', ')', ' ']) {
+                let indent = line.chars().count() - line.trim_start().chars().count();
+                *index = line_start + indent + marker.chars().count();
+                return body;
+            }
+        }
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&line);
+        if cursor < chars.len() {
+            cursor += 1; // step over the newline
+        }
+    }
+    // Unterminated heredoc: a shell would swallow the rest of the input.
+    *index = chars.len();
+    body
 }
 
 /// Quote-aware whitespace tokenizer. Quoted runs stay together as one token.
@@ -1153,6 +1446,96 @@ mod tests {
         assert_eq!(action("cat Cargo.toml | grep version"), Action::Inspect);
         assert_eq!(action("ls | head -5"), Action::Inspect);
         assert_eq!(action("grep -rn foo . && echo done"), Action::Inspect);
+    }
+
+    #[test]
+    fn a_pipeline_that_runs_the_tests_is_not_an_inspection() {
+        // A pipeline is judged as a whole: `tail` reads the *output* of the test
+        // run, not the tree, so the run must dominate the trailing read.
+        for cmd in [
+            "python3 -m unittest discover -s tests -t .",
+            "python3 -m unittest discover -s tests -t . 2>&1 | tail -40",
+            "python3 -m unittest discover -s tests 2>&1 | tail -60",
+            "git status --porcelain && python3 -m unittest discover -s tests | tail -20",
+            "pytest -q | tail -30",
+            "cargo test 2>&1 | tail -20",
+            "cargo test && cat src/main.rs",
+        ] {
+            assert_eq!(action(cmd), Action::Verify, "expected verify for {:?}", cmd);
+        }
+        // The tail alone is still just a read.
+        assert_eq!(action("tail -40 out.txt"), Action::Inspect);
+    }
+
+    #[test]
+    fn a_heredoc_that_writes_is_an_edit() {
+        // `python3 - <<'PY'` is how agents patch files now: the body is stdin for
+        // the introducer, and an agent that edits through it must not be told it
+        // has been circling.
+        for cmd in [
+            "python3 - <<'PY'\nimport pathlib\npathlib.Path('notes.txt').write_text('hi')\nPY",
+            "python3 - <<'PY'\ns = open('a.py').read()\nopen('a.py', 'w').write(s)\nPY\ncat a.py",
+            "python3 - <<'PY'\nimport shutil\nshutil.copy('a.txt', 'b.txt')\nPY",
+            "python3 - <<'PY'\nimport os\nos.remove('build')\nPY",
+            "python3 - <<'PY'\nopen('notes.txt', 'a').write('more')\nPY",
+            "sh <<'EOF'\nrm -rf build\nmkdir dist\nEOF",
+            "cat > notes.txt <<'EOF'\nhello\nEOF\ncat notes.txt",
+        ] {
+            assert_eq!(action(cmd), Action::Mutate, "expected mutate for {:?}", cmd);
+        }
+    }
+
+    #[test]
+    fn a_heredoc_that_only_reads_is_not_an_edit() {
+        for cmd in [
+            "python3 - <<'PY'\nprint(open('a.py').read())\nPY",
+            // 'a.txt' is a filename, not a write mode.
+            "python3 - <<'PY'\nprint(open('a.txt').read())\nPY",
+            "cat <<'EOF'\nhello world\nEOF",
+            "grep foo <<'EOF'\nline one\nEOF",
+        ] {
+            assert_ne!(
+                action(cmd),
+                Action::Mutate,
+                "expected no mutation for {:?}",
+                cmd
+            );
+        }
+    }
+
+    #[test]
+    fn heredoc_bodies_are_not_judged_as_shell() {
+        // Inside a heredoc body `open(f, "w")` is a call and `total > 5` is a
+        // comparison; reading the body as shell would invent a redirection.
+        let cmd = "python3 - <<'PY'\nif total > 5:\n    print(open('f.txt').read())\nPY";
+        assert_ne!(action(cmd), Action::Mutate);
+    }
+
+    #[test]
+    fn heredoc_bodies_are_split_out_of_the_segment_stream() {
+        let (segments, bodies) = split_segments("python3 - <<'PY'\nprint(1)\nPY\ncat notes.txt");
+        assert_eq!(
+            segments,
+            vec!["python3 - <<".to_string(), "cat notes.txt".to_string()]
+        );
+        assert_eq!(bodies, vec!["print(1)".to_string()]);
+
+        // A command chained onto the terminator line is still shell.
+        let (segments, _) = split_segments("cat <<'EOF'\nbody\nEOF; cat notes.txt");
+        assert_eq!(
+            segments,
+            vec!["cat <<".to_string(), "cat notes.txt".to_string()]
+        );
+
+        // An unterminated heredoc swallows the rest of the input, like a shell.
+        let (segments, bodies) = split_segments("cat <<'EOF'\nnever closed");
+        assert_eq!(segments, vec!["cat <<".to_string()]);
+        assert_eq!(bodies, vec!["never closed".to_string()]);
+
+        // `<<<` is a here-string, not a heredoc.
+        let (segments, bodies) = split_segments("sort <<< 'b a'");
+        assert_eq!(segments, vec!["sort <<< 'b a'".to_string()]);
+        assert!(bodies.is_empty());
     }
 
     #[test]
