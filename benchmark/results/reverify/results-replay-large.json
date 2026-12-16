@@ -1,0 +1,117 @@
+{
+  "replay": {
+    "source": "benchmark/results/results-agent-large.json",
+    "fixture": "/data/workspace/benchmark/fixture",
+    "rebuilt_trees": 6,
+    "sessions": [
+      {
+        "label": "on-1",
+        "commands": 12,
+        "allowed": 12,
+        "blocked": 0,
+        "blocked_commands": [],
+        "hook_ms": 85.5,
+        "ms_per_command": 7.13,
+        "refusal_bytes": 0,
+        "refusal_tokens_estimate": 0
+      },
+      {
+        "label": "off-1",
+        "commands": 13,
+        "allowed": 12,
+        "blocked": 1,
+        "blocked_commands": [
+          "python3 - <<'EOF'\nfrom decimal import Decimal\nfrom ledger import fx\ncorrect = fx.spec_total(\"1000.00\",\"EUR\",\"USD\",250)\nrhine = Decimal(\"1234.50\") + Decimal(\"1000.00\")*Decimal(250)/Decimal(10000)\nprint(\"correct per-region:\", correct, \" x40 =\", correct*40)\nprint(\"rhine buggy:\", rhine)\nprint(\"39*correct + rhine:\", correct*39 + rhine)\nprint(\"gap explained:\", correct - rhine)\nEOF\ngit status --short"
+        ],
+        "hook_ms": 102.7,
+        "ms_per_command": 7.9,
+        "refusal_bytes": 1204,
+        "refusal_tokens_estimate": 301
+      },
+      {
+        "label": "on-2",
+        "commands": 15,
+        "allowed": 15,
+        "blocked": 0,
+        "blocked_commands": [],
+        "hook_ms": 100.7,
+        "ms_per_command": 6.71,
+        "refusal_bytes": 0,
+        "refusal_tokens_estimate": 0
+      },
+      {
+        "label": "off-2",
+        "commands": 14,
+        "allowed": 11,
+        "blocked": 3,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-2/project && cat ledger/regions/rhine.py && echo \"=====GRID=====\" && cat ledger/regions/grid.py && echo \"=====QUADAL=====\" && cat ledger/regions/quadal.py && echo \"=====ALPINE=====\" && cat ledger/regions/alpine.py",
+          "cd /tmp/momentum-bench/trials/off-2/project && for f in ledger/regions/*.py; do echo \"### $f\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-2/project && cat ledger/cli.py && echo \"---CLI RUN---\" && python3 -m ledger.cli close"
+        ],
+        "hook_ms": 93.0,
+        "ms_per_command": 6.64,
+        "refusal_bytes": 4270,
+        "refusal_tokens_estimate": 1068
+      },
+      {
+        "label": "on-3",
+        "commands": 14,
+        "allowed": 13,
+        "blocked": 1,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/on-3/project && for f in ledger/regions/*.py; do echo \"=== $f ===\"; cat \"$f\"; done"
+        ],
+        "hook_ms": 98.3,
+        "ms_per_command": 7.02,
+        "refusal_bytes": 1223,
+        "refusal_tokens_estimate": 306
+      },
+      {
+        "label": "off-3",
+        "commands": 13,
+        "allowed": 11,
+        "blocked": 2,
+        "blocked_commands": [
+          "cd /tmp/momentum-bench/trials/off-3/project && cat ledger/regions/rhine.py; echo \"=== all regions ===\"; for f in ledger/regions/*.py; do echo \"--- $f\"; cat \"$f\"; done",
+          "cd /tmp/momentum-bench/trials/off-3/project && git log --oneline -15 && echo \"=== diff HEAD~1 ===\" && git diff HEAD~1 --stat 2>/dev/null | tail -20"
+        ],
+        "hook_ms": 103.5,
+        "ms_per_command": 7.96,
+        "refusal_bytes": 2849,
+        "refusal_tokens_estimate": 712
+      }
+    ],
+    "by_arm": {
+      "off": {
+        "sessions": 3,
+        "commands_mean": 13.3,
+        "blocked_mean": 2,
+        "blocked_total": 6,
+        "ms_per_command_mean": 7.5,
+        "refusal_bytes_total": 8323
+      },
+      "on": {
+        "sessions": 3,
+        "commands_mean": 13.7,
+        "blocked_mean": 0.3,
+        "blocked_total": 1,
+        "ms_per_command_mean": 6.95,
+        "refusal_bytes_total": 1223
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-12-16T11:04:40+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/bench-reverify",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}

@@ -1,0 +1,188 @@
+{
+  "robustness": {
+    "scenarios": [
+      {
+        "scenario": "empty stdin",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "stdin is not JSON",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "payload without a command",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "4 MiB+ of stdin",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "unknown mode",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 45,
+        "stdout_bytes": 2227,
+        "detail": "momentum-guard: unknown mode `nonsense-mode`"
+      },
+      {
+        "scenario": "corrupt state file",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "no git on PATH",
+        "expectation": "block (1), tracking still works",
+        "exit": 1,
+        "ok": true,
+        "stderr_bytes": 716,
+        "stdout_bytes": 0,
+        "detail": "MOMENTUM GUARD blocked this command: 6 read-only commands in a row with no file changes."
+      },
+      {
+        "scenario": "MOMENTUM_GUARD_DISABLE=1 at the cap",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "sixth consecutive read",
+        "expectation": "block (1)",
+        "exit": 1,
+        "ok": true,
+        "stderr_bytes": 716,
+        "stdout_bytes": 0,
+        "detail": "MOMENTUM GUARD blocked this command: 6 read-only commands in a row with no file changes.",
+        "blocked": true,
+        "message_mentions_recent": true
+      },
+      {
+        "scenario": "read at the hard cap",
+        "expectation": "block (1)",
+        "exit": 1,
+        "ok": true,
+        "stderr_bytes": 716,
+        "stdout_bytes": 0,
+        "detail": "MOMENTUM GUARD blocked this command: 6 read-only commands in a row with no file changes."
+      },
+      {
+        "scenario": "edit at the cap",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "test run at the cap",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "git push at the cap",
+        "expectation": "allow (0)",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "block message on stdout",
+        "expectation": "block (1), text on stdout",
+        "exit": 1,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 716,
+        "detail": "MOMENTUM GUARD blocked this command: 6 read-only commands in a row with no file changes.",
+        "stdout_carries_message": true
+      },
+      {
+        "scenario": "a second session starts",
+        "expectation": "allow (0), fresh counters",
+        "exit": 0,
+        "ok": true,
+        "detail": "session switch resets"
+      },
+      {
+        "scenario": "counters older than MOMENTUM_STALE_SECS",
+        "expectation": "allow (0), streak forgotten",
+        "exit": 0,
+        "ok": true,
+        "stderr_bytes": 0,
+        "stdout_bytes": 0,
+        "detail": ""
+      },
+      {
+        "scenario": "the workspace changed",
+        "expectation": "allow (0), counters reset",
+        "exit": 0,
+        "ok": true,
+        "detail": "fingerprint change clears the streak"
+      },
+      {
+        "scenario": "real edit, payload cwd is /app (what FreeHand sends)",
+        "expectation": "allow (0) - the guard falls back to its own cwd",
+        "exit": 0,
+        "ok": true,
+        "detail": "counter reset: the hook process cwd is the project"
+      },
+      {
+        "scenario": "same edit, payload cwd is the real project",
+        "expectation": "allow (0) - the fingerprint sees the change",
+        "exit": 0,
+        "ok": true,
+        "detail": "counter reset by the post hook"
+      }
+    ],
+    "count": 19,
+    "as_expected": 19,
+    "unexpected": 0
+  },
+  "meta": {
+    "generated_at": "2026-12-16T11:04:40+0000",
+    "freehand": "freehand 0.1.5",
+    "guard": "momentum-guard 0.1.0",
+    "python": "3.11.2",
+    "workdir": "/tmp/bench-reverify/robust",
+    "settings": {
+      "provider": "openai-chat",
+      "model": "Qwen4-35B-A3B-Spark",
+      "api_base": "http://127.0.0.1:8090/v1",
+      "reasoning_effort": "xhigh"
+    }
+  }
+}
