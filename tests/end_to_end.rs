@@ -87,6 +87,18 @@ impl Sandbox {
         self.raw(mode, &payload, &[])
     }
 
+    /// Run a hook with a payload cwd of the caller's choosing. The hook process
+    /// itself still runs in the sandbox, so a cwd that does not exist can only
+    /// be recovered by falling back to the process directory.
+    fn hook_with_cwd(&self, mode: &str, command: &str, cwd: &str) -> Run {
+        let payload = format!(
+            "{{\"session\":\"session-a\",\"cwd\":{},\"command\":{}}}",
+            json_string(cwd),
+            json_string(command)
+        );
+        self.raw(mode, &payload, &[])
+    }
+
     fn raw(&self, mode: &str, stdin: &str, extra_env: &[(&str, &str)]) -> Run {
         let mut command = Command::new(BIN);
         command.arg(mode);
@@ -752,6 +764,107 @@ fn fingerprint_uses_git_inside_a_repository() {
         String::from_utf8_lossy(&output.stdout).contains("source:       walk"),
         "expected the walk fallback, got: {}",
         String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn a_heredoc_edit_counts_as_progress() {
+    // Regression test: agents edit through `python3 - <<'PY'` now. The body is
+    // stdin for the introducer, so it must not be judged as shell - and an edit
+    // made that way is progress like any other, not a reason to block.
+    let mut sandbox = Sandbox::new("heredoc");
+    sandbox.git_repo();
+    for _ in 0..4 {
+        sandbox.hook("pre", "cat README.md");
+    }
+    assert_eq!(sandbox.streak(), 4);
+
+    let edit = "python3 - <<'PY'\nfrom pathlib import Path\nPath('notes.txt').write_text('hi')\nPY\ncat notes.txt";
+    let run = sandbox.hook("pre", edit);
+    assert!(
+        !run.blocked(),
+        "an edit must never be blocked, got: {}",
+        run.message()
+    );
+    assert_eq!(sandbox.streak(), 0, "a heredoc edit is progress");
+}
+
+#[test]
+fn a_read_only_heredoc_is_not_progress() {
+    // The mirror image: reading through stdin changes nothing, so it may not
+    // reset the counter - but it is also never blocked.
+    let mut sandbox = Sandbox::new("heredoc-read");
+    sandbox.git_repo();
+    for _ in 0..4 {
+        sandbox.hook("pre", "cat README.md");
+    }
+    let read = "python3 - <<'PY'\nprint(open('README.md').read())\nPY";
+    let run = sandbox.hook("pre", read);
+    assert!(!run.blocked(), "{}", run.message());
+    assert_eq!(sandbox.streak(), 4, "reading through stdin changed nothing");
+}
+
+#[test]
+fn a_missing_payload_cwd_falls_back_to_the_hooks_directory() {
+    // Regression test for the FreeHand headless wiring defect: the hook payload
+    // carries the config's default workdir (`/app`) instead of the directory the
+    // agent works in. Taken at face value that collapses every project into one
+    // state file and leaves the fingerprint permanently unavailable, so the
+    // guard blocks agents that are demonstrably making progress.
+    let mut sandbox = Sandbox::new("cwd-fallback");
+    sandbox.git_repo();
+    let missing = "/nonexistent/momentum-guard-workspace";
+
+    for _ in 0..4 {
+        let run = sandbox.hook_with_cwd("pre", "cat README.md", missing);
+        assert!(!run.blocked(), "{}", run.message());
+    }
+    assert_eq!(
+        sandbox.streak(),
+        4,
+        "the counters must follow the project, not the reported cwd"
+    );
+
+    // An edit is invisible to a guard that fingerprinted the wrong directory.
+    sandbox.write("README.md", "# edited through the fallback\n");
+    sandbox.hook_with_cwd("post", "true", missing);
+    assert_eq!(
+        sandbox.streak(),
+        0,
+        "a real edit must be seen from the fallback root"
+    );
+
+    for _ in 0..5 {
+        assert!(!sandbox
+            .hook_with_cwd("pre", "cat README.md", missing)
+            .blocked());
+    }
+}
+
+#[test]
+fn a_workspace_that_cannot_be_fingerprinted_is_never_blocked() {
+    // Fail open on missing evidence. With no fingerprint the guard cannot tell
+    // "nothing changed" from "cannot look", and blocking on that is how a hook
+    // wedges the agent it is meant to keep moving.
+    let mut sandbox = Sandbox::new("no-fingerprint");
+    sandbox.git_repo();
+    // A zero time budget makes every fingerprint unavailable.
+    let budget = [
+        ("MOMENTUM_THRESHOLD", "2"),
+        ("MOMENTUM_GUARD_BUDGET_MS", "0"),
+    ];
+    for _ in 0..4 {
+        let run = sandbox.raw("pre", &payload(&sandbox.root, "cat README.md"), &budget);
+        assert!(
+            !run.blocked(),
+            "an uninspectable workspace must fail open, got: {}",
+            run.message()
+        );
+    }
+    assert_eq!(
+        sandbox.streak(),
+        2,
+        "the counter still grows, it just never blocks"
     );
 }
 
