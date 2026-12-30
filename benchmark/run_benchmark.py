@@ -429,6 +429,8 @@ def installer_check(root: Path) -> dict:
     hooks = config.get("hooks", {})
     out["pre_bash_entries"] = len(hooks.get("pre_bash", []))
     out["post_bash_entries"] = len(hooks.get("post_bash", []))
+    out["post_turn_entries"] = len(hooks.get("post_turn", []))
+    out["post_turn_command"] = (hooks.get("post_turn") or [{}])[0].get("command", "")
     out["binary_installed"] = (home / "bin" / "momentum-guard").exists()
     out["backups"] = sorted(p.name for p in home.glob("config.json.bak-*"))
     out["other_settings_kept"] = all(key in config for key in ("provider", "model", "api_base"))
@@ -454,6 +456,33 @@ def installer_check(root: Path) -> dict:
             refused += 1
     out["reads_allowed_before_block"] = allowed
     out["reads_refused"] = refused
+    # post_turn is optional and flag-gated: with MOMENTUM_GUARD_RESET_ON_TURN
+    # off it must leave the counters alone, and with it on it must reset them.
+    # Fill a fresh state dir past the threshold, then probe `pre` after a
+    # post-turn call: still refused without the flag, allowed again with it.
+    turn_state = root / "installer" / "turn-state"
+    if turn_state.exists():
+        shutil.rmtree(turn_state)
+    turn_state.mkdir(parents=True)
+    turn_env = dict(os.environ, MOMENTUM_STATE_DIR=str(turn_state))
+    read = json.dumps({"event": "pre_bash", "session": "installer-turn",
+                       "cwd": str(project), "command": "cat ledger/fx.py"})
+    for _ in range(8):
+        run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+            env=turn_env, cwd=str(project), timeout=30)
+    turn_payload = json.dumps({"event": "post_turn", "session": "installer-turn",
+                               "cwd": str(project)})
+    run([str(home / "bin" / "momentum-guard"), "post-turn"], stdin_text=turn_payload,
+        env=turn_env, cwd=str(project), timeout=30)
+    code, _, _, _ = run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+                        env=turn_env, cwd=str(project), timeout=30)
+    out["post_turn_without_flag_still_blocks"] = code != 0
+    flagged = dict(turn_env, MOMENTUM_GUARD_RESET_ON_TURN="1")
+    run([str(home / "bin" / "momentum-guard"), "post-turn"], stdin_text=turn_payload,
+        env=flagged, cwd=str(project), timeout=30)
+    code, _, _, _ = run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+                        env=flagged, cwd=str(project), timeout=30)
+    out["post_turn_with_flag_allows"] = code == 0
     return out
 
 

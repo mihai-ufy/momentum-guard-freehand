@@ -5,6 +5,9 @@
     ],
     "post_bash": [
       { "command": "~/.freehand/bin/momentum-guard post", "timeout_s": 5 }
+    ],
+    "post_turn": [
+      { "command": "~/.freehand/bin/momentum-guard post-turn", "timeout_s": 5 }
     ]
   }
 }
