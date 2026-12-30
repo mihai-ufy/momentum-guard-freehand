@@ -87,6 +87,7 @@ if not isinstance(hooks, dict):
 wanted = [
     ("pre_bash", "pre", 5),
     ("post_bash", "post", 5),
+    ("post_turn", "post-turn", 5),
 ]
 
 def is_ours(entry):
@@ -111,7 +112,7 @@ with open(config_path, "w", encoding="utf-8") as handle:
     json.dump(config, handle, indent=2, ensure_ascii=False)
     handle.write("\n")
 
-print("==> wired hooks.pre_bash and hooks.post_bash in", config_path)
+print("==> wired hooks.pre_bash, hooks.post_bash and hooks.post_turn in", config_path)
 PY
 
 echo "==> verifying"
