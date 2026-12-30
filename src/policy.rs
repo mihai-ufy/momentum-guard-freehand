@@ -83,8 +83,13 @@ fn apply_config(policy: &mut Policy, json: &crate::payload::Json) {
             policy.stale_after_secs = n;
         }
     }
-    if let Some(v) = json.find_text(&["disable", "enabled"]) {
+    // `disable` and `enabled` are inverses, not synonyms: `"disable": true`
+    // and `"enabled": false` both disable the guard, while `"enabled": true`
+    // enables it. When both keys are present, `disable` takes precedence.
+    if let Some(v) = json.find_text(&["disable"]) {
         policy.disable = is_true(&v);
+    } else if let Some(v) = json.find_text(&["enabled"]) {
+        policy.disable = !is_true(&v);
     }
     if let Some(v) = json.find_text(&["block_exit_code", "exit_code"]) {
         if let Ok(n) = v.trim().parse::<i32>() {
@@ -216,6 +221,36 @@ fn config_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Environment variables are process-global, so every test that mutates
+    /// them must hold this lock for its whole body: without it, two such
+    /// tests running in parallel could see each other's values.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Restores the snapshotted variables when dropped, even on panic.
+    struct SavedEnv(Vec<(&'static str, Option<String>)>);
+
+    impl SavedEnv {
+        fn snapshot(keys: &[&'static str]) -> Self {
+            SavedEnv(
+                keys.iter()
+                    .map(|key| (*key, std::env::var(key).ok()))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for SavedEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
 
     #[test]
     fn defaults_match_the_documented_behaviour() {
@@ -226,10 +261,9 @@ mod tests {
         assert!(!policy.disable);
     }
 
-    /// One test on purpose: environment variables are process-global, so these
-    /// assertions must not run in parallel with each other.
     #[test]
     fn env_overrides_apply_and_stay_consistent() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("MOMENTUM_THRESHOLD", "2");
         let policy = Policy::load();
         assert_eq!(policy.threshold, 2);
@@ -255,5 +289,45 @@ mod tests {
         assert!(Policy::load().disable);
         std::env::remove_var("MOMENTUM_GUARD_DISABLE");
         assert!(!Policy::load().disable);
+    }
+
+    #[test]
+    fn config_disable_and_enabled_are_inverses() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _saved = SavedEnv::snapshot(&[
+            "MOMENTUM_GUARD_CONFIG",
+            "MOMENTUM_GUARD_DISABLE",
+            "FREEHAND_MOMENTUM_GUARD_DISABLE",
+        ]);
+        // Only the config file may decide here; env overrides run after it.
+        std::env::remove_var("MOMENTUM_GUARD_DISABLE");
+        std::env::remove_var("FREEHAND_MOMENTUM_GUARD_DISABLE");
+
+        let dir =
+            std::env::temp_dir().join(format!("momentum-guard-policy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp config dir");
+        let path = dir.join("config.json");
+        std::env::set_var("MOMENTUM_GUARD_CONFIG", &path);
+
+        let cases: &[(&str, bool)] = &[
+            (r#"{"disable": true}"#, true),
+            (r#"{"disable": false}"#, false),
+            (r#"{"enabled": true}"#, false),
+            (r#"{"enabled": false}"#, true),
+            // Both present: `disable` takes precedence, in either direction.
+            (r#"{"disable": true, "enabled": true}"#, true),
+            (r#"{"disable": false, "enabled": false}"#, false),
+        ];
+        for (content, expected) in cases {
+            std::fs::write(&path, content).expect("write config file");
+            assert_eq!(
+                Policy::load().disable,
+                *expected,
+                "config {content} should give disable={expected}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // `_saved` drops here (and on panic), restoring the env afterwards.
     }
 }
