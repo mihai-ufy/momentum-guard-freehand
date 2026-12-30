@@ -412,6 +412,28 @@ def micro(root: Path, samples: int, big_tree_files: int) -> dict:
     return results
 
 
+def no_cargo_env(home: Path, root: Path) -> dict:
+    """An environment whose PATH holds every tool install.sh needs except cargo.
+
+    Symlinks into a scratch stub dir, so the host PATH (which usually has a
+    Rust toolchain) cannot leak in: `command -v cargo` fails, and so does the
+    `$HOME/.cargo/bin/cargo` fallback (HOME is the scratch home). This is the
+    shape of a machine with a prebuilt binary but no Rust toolchain.
+    """
+    stub = root / "installer" / "no-cargo-bin"
+    if stub.exists():
+        shutil.rmtree(stub)
+    stub.mkdir(parents=True)
+    for tool in ("bash", "mkdir", "install", "cp", "date", "dirname", "sed", "python3"):
+        found = shutil.which(tool)
+        if not found:
+            raise SystemExit("installer check: %s not found; cannot stub a cargo-free PATH" % tool)
+        os.symlink(found, stub / tool)
+    env = dict(os.environ, HOME=str(home), PATH=str(stub))
+    env.pop("FREEHAND_HOME", None)
+    return env
+
+
 def installer_check(root: Path) -> dict:
     """install.sh on a clean home, twice: what lands in config.json, and idempotency."""
     home = root / "installer" / "home"
@@ -425,6 +447,21 @@ def installer_check(root: Path) -> dict:
         code, stdout, stderr, _ = run(["bash", str(REPO / "install.sh"), "--no-build", "--prefix", str(home)],
                                       cwd=str(REPO), env=env, timeout=300)
         out[label] = {"exit": code, "tail": (stdout + stderr).strip().splitlines()[-2:]}
+    # --no-build must not need cargo at all: same prebuilt binary, PATH with no
+    # cargo (stubbed), fresh home.
+    no_cargo_home = root / "installer" / "no-cargo-home"
+    if no_cargo_home.exists():
+        shutil.rmtree(no_cargo_home)
+    no_cargo_home.mkdir(parents=True)
+    (no_cargo_home / "config.json").write_text("{}\n", encoding="utf-8")
+    code, stdout, stderr, _ = run(["bash", str(REPO / "install.sh"), "--no-build", "--prefix", str(no_cargo_home)],
+                                  cwd=str(REPO), env=no_cargo_env(no_cargo_home, root), timeout=300)
+    out["no_cargo"] = {"exit": code, "tail": (stdout + stderr).strip().splitlines()[-2:]}
+    no_cargo_config = json.loads((no_cargo_home / "config.json").read_text(encoding="utf-8"))
+    no_cargo_hooks = no_cargo_config.get("hooks", {})
+    out["no_cargo_pre_bash_entries"] = len(no_cargo_hooks.get("pre_bash", []))
+    out["no_cargo_post_bash_entries"] = len(no_cargo_hooks.get("post_bash", []))
+    out["no_cargo_binary_installed"] = (no_cargo_home / "bin" / "momentum-guard").exists()
     config = json.loads((home / "config.json").read_text(encoding="utf-8"))
     hooks = config.get("hooks", {})
     out["pre_bash_entries"] = len(hooks.get("pre_bash", []))
