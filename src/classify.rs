@@ -518,7 +518,9 @@ fn split_arguments(arguments: &str) -> Vec<String> {
 }
 
 /// True for a mode string that writes: `w`, `a`, `x`, `wb`, `r+`, `a+`.
-/// A filename (`"a.txt"`) is not a mode, so the character set is restricted.
+/// Any write-capable character (`w`, `a`, `x`, `+`) counts, in any position:
+/// `r+` and `rb+` are read/write, not read-only. A filename (`"a.txt"`)
+/// is not a mode, so the length and character set are restricted.
 fn is_write_mode(raw: &str) -> bool {
     let token = raw.trim().trim_matches(|c| c == '"' || c == '\'');
     if token.is_empty() || token.chars().count() > 4 {
@@ -530,7 +532,7 @@ fn is_write_mode(raw: &str) -> bool {
     {
         return false;
     }
-    !token.starts_with('r') && token.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'))
+    token.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'))
 }
 
 fn classify_segment(segment: &str, depth: usize) -> Verdict {
@@ -1478,6 +1480,12 @@ mod tests {
             "python3 - <<'PY'\nimport shutil\nshutil.copy('a.txt', 'b.txt')\nPY",
             "python3 - <<'PY'\nimport os\nos.remove('build')\nPY",
             "python3 - <<'PY'\nopen('notes.txt', 'a').write('more')\nPY",
+            // `r+` / `rb+` are read/write, not read-only: `+` makes the mode
+            // write-capable even when it starts with `r`.
+            "python3 - <<'PY'\nopen('a.py', 'r+').read()\nPY",
+            "python3 - <<'PY'\nopen('a.py', \"rb+\").read()\nPY",
+            "python3 - <<'PY'\nopen('a.py', mode='r+').read()\nPY",
+            "python3 - <<'PY'\nopen('a.py', mode=\"rb+\").read()\nPY",
             "sh <<'EOF'\nrm -rf build\nmkdir dist\nEOF",
             "cat > notes.txt <<'EOF'\nhello\nEOF\ncat notes.txt",
         ] {
@@ -1491,6 +1499,12 @@ mod tests {
             "python3 - <<'PY'\nprint(open('a.py').read())\nPY",
             // 'a.txt' is a filename, not a write mode.
             "python3 - <<'PY'\nprint(open('a.txt').read())\nPY",
+            // Explicit read modes stay read-only; only `+` (or w/a/x) writes.
+            "python3 - <<'PY'\nprint(open('a.py', 'r').read())\nPY",
+            "python3 - <<'PY'\nprint(open('a.py', 'rb').read())\nPY",
+            "python3 - <<'PY'\nprint(open('a.py', 'rt').read())\nPY",
+            "python3 - <<'PY'\nprint(open('a.py', mode='r').read())\nPY",
+            "python3 - <<'PY'\nprint(open('a.py', mode='rb').read())\nPY",
             "cat <<'EOF'\nhello world\nEOF",
             "grep foo <<'EOF'\nline one\nEOF",
         ] {
@@ -1499,6 +1513,22 @@ mod tests {
                 Action::Mutate,
                 "expected no mutation for {:?}",
                 cmd
+            );
+        }
+    }
+
+    #[test]
+    fn write_mode_detection_counts_plus_in_any_position() {
+        for mode in ["w", "a", "x", "wb", "r+", "rb+", "rt+", "w+", "a+", "x+"] {
+            assert!(
+                is_write_mode(&format!("'{mode}'")),
+                "expected write mode for {mode:?}"
+            );
+        }
+        for mode in ["r", "rb", "rt", "br", "", "a.txt", "w2"] {
+            assert!(
+                !is_write_mode(&format!("'{mode}'")),
+                "expected read-only / non-mode for {mode:?}"
             );
         }
     }
