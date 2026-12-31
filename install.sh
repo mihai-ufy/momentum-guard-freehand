@@ -28,17 +28,21 @@ BIN_DIR="$PREFIX/bin"
 BIN_PATH="$BIN_DIR/momentum-guard"
 CONFIG="$PREFIX/config.json"
 
-if command -v cargo >/dev/null 2>&1; then
-  CARGO=cargo
-elif [[ -x "$HOME/.cargo/bin/cargo" ]]; then
-  export PATH="$HOME/.cargo/bin:$PATH"
-  CARGO="$HOME/.cargo/bin/cargo"
-else
-  echo "install.sh: cargo not found; install Rust or pass --no-build" >&2
-  exit 1
-fi
-
+# cargo is only needed to build. With --no-build a prebuilt
+# target/release/momentum-guard is used as-is, so a machine without a Rust
+# toolchain (or without cargo on PATH) can still install it; the missing-binary
+# check below is the only failure --no-build can hit.
 if [[ $SKIP_BUILD -eq 0 ]]; then
+  if command -v cargo >/dev/null 2>&1; then
+    CARGO=cargo
+  elif [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    CARGO="$HOME/.cargo/bin/cargo"
+  else
+    echo "install.sh: cargo not found; install Rust or pass --no-build" >&2
+    exit 1
+  fi
+
   echo "==> building release binary"
   (cd "$ROOT" && "$CARGO" build --release --quiet)
 fi
@@ -87,6 +91,7 @@ if not isinstance(hooks, dict):
 wanted = [
     ("pre_bash", "pre", 5),
     ("post_bash", "post", 5),
+    ("post_turn", "post-turn", 5),
 ]
 
 def is_ours(entry):
@@ -111,7 +116,7 @@ with open(config_path, "w", encoding="utf-8") as handle:
     json.dump(config, handle, indent=2, ensure_ascii=False)
     handle.write("\n")
 
-print("==> wired hooks.pre_bash and hooks.post_bash in", config_path)
+print("==> wired hooks.pre_bash, hooks.post_bash and hooks.post_turn in", config_path)
 PY
 
 echo "==> verifying"

@@ -412,6 +412,28 @@ def micro(root: Path, samples: int, big_tree_files: int) -> dict:
     return results
 
 
+def no_cargo_env(home: Path, root: Path) -> dict:
+    """An environment whose PATH holds every tool install.sh needs except cargo.
+
+    Symlinks into a scratch stub dir, so the host PATH (which usually has a
+    Rust toolchain) cannot leak in: `command -v cargo` fails, and so does the
+    `$HOME/.cargo/bin/cargo` fallback (HOME is the scratch home). This is the
+    shape of a machine with a prebuilt binary but no Rust toolchain.
+    """
+    stub = root / "installer" / "no-cargo-bin"
+    if stub.exists():
+        shutil.rmtree(stub)
+    stub.mkdir(parents=True)
+    for tool in ("bash", "mkdir", "install", "cp", "date", "dirname", "sed", "python3"):
+        found = shutil.which(tool)
+        if not found:
+            raise SystemExit("installer check: %s not found; cannot stub a cargo-free PATH" % tool)
+        os.symlink(found, stub / tool)
+    env = dict(os.environ, HOME=str(home), PATH=str(stub))
+    env.pop("FREEHAND_HOME", None)
+    return env
+
+
 def installer_check(root: Path) -> dict:
     """install.sh on a clean home, twice: what lands in config.json, and idempotency."""
     home = root / "installer" / "home"
@@ -425,10 +447,27 @@ def installer_check(root: Path) -> dict:
         code, stdout, stderr, _ = run(["bash", str(REPO / "install.sh"), "--no-build", "--prefix", str(home)],
                                       cwd=str(REPO), env=env, timeout=300)
         out[label] = {"exit": code, "tail": (stdout + stderr).strip().splitlines()[-2:]}
+    # --no-build must not need cargo at all: same prebuilt binary, PATH with no
+    # cargo (stubbed), fresh home.
+    no_cargo_home = root / "installer" / "no-cargo-home"
+    if no_cargo_home.exists():
+        shutil.rmtree(no_cargo_home)
+    no_cargo_home.mkdir(parents=True)
+    (no_cargo_home / "config.json").write_text("{}\n", encoding="utf-8")
+    code, stdout, stderr, _ = run(["bash", str(REPO / "install.sh"), "--no-build", "--prefix", str(no_cargo_home)],
+                                  cwd=str(REPO), env=no_cargo_env(no_cargo_home, root), timeout=300)
+    out["no_cargo"] = {"exit": code, "tail": (stdout + stderr).strip().splitlines()[-2:]}
+    no_cargo_config = json.loads((no_cargo_home / "config.json").read_text(encoding="utf-8"))
+    no_cargo_hooks = no_cargo_config.get("hooks", {})
+    out["no_cargo_pre_bash_entries"] = len(no_cargo_hooks.get("pre_bash", []))
+    out["no_cargo_post_bash_entries"] = len(no_cargo_hooks.get("post_bash", []))
+    out["no_cargo_binary_installed"] = (no_cargo_home / "bin" / "momentum-guard").exists()
     config = json.loads((home / "config.json").read_text(encoding="utf-8"))
     hooks = config.get("hooks", {})
     out["pre_bash_entries"] = len(hooks.get("pre_bash", []))
     out["post_bash_entries"] = len(hooks.get("post_bash", []))
+    out["post_turn_entries"] = len(hooks.get("post_turn", []))
+    out["post_turn_command"] = (hooks.get("post_turn") or [{}])[0].get("command", "")
     out["binary_installed"] = (home / "bin" / "momentum-guard").exists()
     out["backups"] = sorted(p.name for p in home.glob("config.json.bak-*"))
     out["other_settings_kept"] = all(key in config for key in ("provider", "model", "api_base"))
@@ -454,6 +493,33 @@ def installer_check(root: Path) -> dict:
             refused += 1
     out["reads_allowed_before_block"] = allowed
     out["reads_refused"] = refused
+    # post_turn is optional and flag-gated: with MOMENTUM_GUARD_RESET_ON_TURN
+    # off it must leave the counters alone, and with it on it must reset them.
+    # Fill a fresh state dir past the threshold, then probe `pre` after a
+    # post-turn call: still refused without the flag, allowed again with it.
+    turn_state = root / "installer" / "turn-state"
+    if turn_state.exists():
+        shutil.rmtree(turn_state)
+    turn_state.mkdir(parents=True)
+    turn_env = dict(os.environ, MOMENTUM_STATE_DIR=str(turn_state))
+    read = json.dumps({"event": "pre_bash", "session": "installer-turn",
+                       "cwd": str(project), "command": "cat ledger/fx.py"})
+    for _ in range(8):
+        run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+            env=turn_env, cwd=str(project), timeout=30)
+    turn_payload = json.dumps({"event": "post_turn", "session": "installer-turn",
+                               "cwd": str(project)})
+    run([str(home / "bin" / "momentum-guard"), "post-turn"], stdin_text=turn_payload,
+        env=turn_env, cwd=str(project), timeout=30)
+    code, _, _, _ = run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+                        env=turn_env, cwd=str(project), timeout=30)
+    out["post_turn_without_flag_still_blocks"] = code != 0
+    flagged = dict(turn_env, MOMENTUM_GUARD_RESET_ON_TURN="1")
+    run([str(home / "bin" / "momentum-guard"), "post-turn"], stdin_text=turn_payload,
+        env=flagged, cwd=str(project), timeout=30)
+    code, _, _, _ = run([str(home / "bin" / "momentum-guard"), "pre"], stdin_text=read,
+                        env=flagged, cwd=str(project), timeout=30)
+    out["post_turn_with_flag_allows"] = code == 0
     return out
 
 
